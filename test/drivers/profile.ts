@@ -258,8 +258,10 @@ function isolatedEnvironment(root: string): Record<string, string> {
   return {
     ...(process.platform === "win32" ? windowsEnvironment(home, temp) : posixEnvironment(home, temp)),
     // The key that encrypts stored logins belongs to the operating system user and is shared by all of
-    // that user's profiles, so the tests must not reach it.
+    // that user's profiles, so the tests must not reach it. The first line stores logins as plain text.
+    // OMP's store for pasted secrets ignores that line, but the second one closes the key to all of OMP.
     OMP_AUTH_ENCRYPT: "false",
+    BUN_ENV: "test",
     // Shared between profiles: OMP would otherwise unpack its native library into each new home.
     PI_NATIVES_DIR: join(releaseCacheDir(), "natives"),
     // OMP's background service otherwise stays for up to 15 seconds after the last session.

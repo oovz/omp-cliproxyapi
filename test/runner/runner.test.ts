@@ -105,3 +105,10 @@ test.each([[["Z9"]], [[]], [["--all", "C1"]], [["--all", "--platform", "beos"]]]
     expect(await new Response(child.stderr).text()).toContain("Usage:");
   },
 );
+
+test("scenarios do not inherit keys from the person who runs them", async () => {
+  process.env.FIXTURE_API_KEY = "real-looking";
+  const body = `scenario("X1", async () => { if (process.env.FIXTURE_API_KEY) throw new Error("inherited"); });`;
+  expect((await run(["X1"], body)).ok).toBe(true);
+  delete process.env.FIXTURE_API_KEY;
+});

@@ -12,6 +12,7 @@ const SECRET = "sk-fixture-4f9a1c7e";
 /** Asks for a hidden and a visible value, makes requests, and offers a login. */
 const PROBE_PLUGIN = `
   import { getAgentDir } from "@oh-my-pi/pi-coding-agent";
+  import { UserSecretStore } from "@oh-my-pi/pi-coding-agent/secrets/store";
   export default (pi) => {
     pi.registerCommand("ask", { handler: async (args, ctx) => {
       if (!ctx.hasUI) throw new Error("ask needs an interface");
@@ -23,8 +24,10 @@ const PROBE_PLUGIN = `
       ctx.ui.notify("fetch " + outcome, "info");
     } });
     pi.registerCommand("where", { handler: async (_args, ctx) => {
+      // OMP seals pasted secrets with the user's shared key whenever it may touch that key.
+      const { encrypted: sealed } = await UserSecretStore.open();
       const inherited = Object.keys(process.env).filter((name) => /KEY|TOKEN|SECRET/i.test(name));
-      ctx.ui.notify(JSON.stringify({ agentDir: getAgentDir(), inherited }), "info");
+      ctx.ui.notify(JSON.stringify({ agentDir: getAgentDir(), sealed, inherited }), "info");
     } });
     pi.registerProvider("probe", { baseUrl: "http://127.0.0.1:9", api: "openai-completions", oauth: {
       name: "Probe",
@@ -206,6 +209,7 @@ test(
 
       expect(JSON.parse(await notice("/where"))).toEqual({
         agentDir: join(omp.root, "home/.omp/agent"),
+        sealed: false,
         inherited: [],
       });
       expect(await notice(`/fetch ${server.url}`)).toBe("fetch status 200");

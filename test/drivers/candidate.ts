@@ -1,5 +1,6 @@
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { toolEnvironment } from "./process.ts";
 
 export const EXTENSION_NAME = "omp-cliproxyapi";
 
@@ -29,6 +30,7 @@ export async function pack(directory: string, destination: string): Promise<stri
   const npm = process.platform === "win32" ? ["cmd.exe", "/d", "/c", "npm"] : ["npm"];
   const child = Bun.spawn([...npm, "pack", "--json", "--pack-destination", destination], {
     cwd: directory,
+    env: toolEnvironment(),
     stdout: "pipe",
     stderr: "pipe",
   });

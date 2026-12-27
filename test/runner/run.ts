@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { REPOSITORY } from "../drivers/candidate.ts";
-import { OMP_VERSION } from "../drivers/index.ts";
+import { OMP_VERSION, toolEnvironment } from "../drivers/index.ts";
 import { type JournalEntry, judge, type Outcome, runEnvironment, SCENARIO_LIST } from "./plan.ts";
 
 export interface RunOptions {
@@ -41,9 +41,9 @@ export async function runScenarios(options: RunOptions): Promise<Report> {
     const child = Bun.spawn([process.execPath, "test", "--no-orphans", ...parallel, directory], {
       cwd: REPOSITORY,
       env: {
-        ...process.env,
+        ...toolEnvironment(),
         ...runEnvironment({ list, ids, journal }),
-        OMP_CLIPROXYAPI_PACKAGE: file,
+        ...(file ? { OMP_CLIPROXYAPI_PACKAGE: file } : {}),
       },
       stdin: "ignore",
       stdout: "inherit",
