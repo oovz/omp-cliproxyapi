@@ -201,6 +201,21 @@ describe("upstream faults", () => {
     expect(tool.types).toContain("response.function_call_arguments.delta");
   });
 
+  test.each([
+    ["codex", "/responses"],
+    ["chat", "/chat/completions"],
+  ] as const)("the %s upstream really drops the connection", async (kind, path) => {
+    const { url } = bench.upstreams[kind];
+    const body = { model: "any", stream: true };
+    expect((await readStream(await send(url, path, "any", body))).broken).toBe(false);
+    bench.upstreams[kind].enqueue({ cut: "first-text" }, { cut: "headers" }, { cut: "connection" });
+    const midway = await readStream(await send(url, path, "any", body));
+    expect(midway.broken).toBe(true);
+    expect(midway.events.length).toBeGreaterThan(0);
+    expect(await readStream(await send(url, path, "any", body))).toMatchObject({ broken: true, events: [] });
+    await expect(send(url, path, "any", body)).rejects.toThrow();
+  });
+
   test("a reply waits before its headers or in the middle", async () => {
     const start = Promise.withResolvers<void>();
     const middle = Promise.withResolvers<void>();
