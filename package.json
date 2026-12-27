@@ -23,7 +23,11 @@
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "fix": "biome check --write .",
-    "test:unit": "bun test ./test/unit"
+    "test:unit": "bun test ./test/unit",
+    "test:runner": "bun test --no-orphans --timeout 60000 ./test/runner",
+    "test:drivers": "bun test --no-orphans ./test/drivers",
+    "test:bench": "bun test --no-orphans --timeout 60000 ./test/bench",
+    "scenario": "bun ./test/runner/cli.ts"
   },
   "peerDependencies": {
     "@oh-my-pi/pi-coding-agent": ">=19.8.14"

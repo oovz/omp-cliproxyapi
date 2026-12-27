@@ -7,6 +7,7 @@ import { ompExecutable } from "./omp-release.ts";
 import { killTree, track, withTimeout } from "./process.ts";
 import { RpcSession } from "./rpc.ts";
 import { DEFAULT_TIMEOUT_MS, TerminalSession } from "./terminal.ts";
+import { TuiSession } from "./tui.ts";
 
 /** Nothing listens here, so a request that tries to leave this machine fails at once. */
 const UNUSABLE_PROXY = "http://127.0.0.1:9";
@@ -110,13 +111,11 @@ export class OmpProfile implements AsyncDisposable {
     env,
     cols,
     rows,
-  }: LaunchOptions & { cols?: number; rows?: number } = {}): Promise<TerminalSession> {
+  }: LaunchOptions & { cols?: number; rows?: number } = {}): Promise<TuiSession> {
     const session = this.#own(
-      new TerminalSession([this.#executable, ...args], { ...this.#place(env), cols, rows }),
+      new TuiSession([this.#executable, ...args], { ...this.#place(env), cols, rows }),
     );
-    // The composer is the last thing OMP draws at start.
-    await session.waitFor("╰─", { timeout: 60_000 });
-    return session;
+    return session.ready();
   }
 
   /** Start `omp login <provider>` in a terminal, where it asks its questions line by line. */
@@ -166,6 +165,20 @@ export class OmpProfile implements AsyncDisposable {
     } finally {
       await killTree(child);
     }
+  }
+
+  /**
+   * Define a model of another provider in `models.yml` and return its selector for `--model`.
+   * Print and RPC mode end at once when no model is available, so a profile without a CLIProxyAPI
+   * login needs one. Without `baseUrl` the model exists but every request to it fails.
+   */
+  async addOtherModel({ baseUrl = UNUSABLE_PROXY }: { baseUrl?: string } = {}): Promise<string> {
+    // Without `reasoning`, OMP sends several requests of its own to find out what the model can do.
+    const models = [{ id: "model", reasoning: false }];
+    const provider = { baseUrl, api: "openai-completions", apiKey: "other-provider-key", models };
+
+    await this.writeAgentFile("models.yml", JSON.stringify({ providers: { other: provider } }, null, 2));
+    return "other/model";
   }
 
   /** Read a file of the agent directory. `undefined` if it does not exist. */

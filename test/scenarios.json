@@ -1,0 +1,184 @@
+[
+  {
+    "id": "M1",
+    "title": "Responses: sign in, automatic routing and a full tool round trip",
+    "platforms": "all"
+  },
+  {
+    "id": "M2",
+    "title": "Messages: sign in, automatic routing and a full tool round trip",
+    "platforms": "all"
+  },
+  {
+    "id": "M3",
+    "title": "Gemini: sign in, automatic routing and a full tool round trip",
+    "platforms": "all"
+  },
+  {
+    "id": "M4",
+    "title": "Chat Completions: sign in, automatic routing and a full tool round trip",
+    "platforms": "all"
+  },
+
+  {
+    "id": "C1",
+    "title": "First sign-in with the default address and with a pasted /v1 address",
+    "platforms": "all"
+  },
+  {
+    "id": "C2",
+    "title": "Address forms, private certificates and rejected sign-ins",
+    "platforms": "windows"
+  },
+  { "id": "C3", "title": "The sign-in still works after a restart", "platforms": "all" },
+  { "id": "C4", "title": "Changing the key: wrong key, cancel, correct key", "platforms": "all" },
+  { "id": "C5", "title": "Changing the address with the saved key or a new one", "platforms": "all" },
+  {
+    "id": "C6",
+    "title": "Changing the connection while another OMP process is working",
+    "platforms": "windows"
+  },
+  {
+    "id": "C7",
+    "title": "Recovery when saving the connection fails or is cut short",
+    "platforms": "windows"
+  },
+  {
+    "id": "C8",
+    "title": "Edited, damaged or missing configuration and foreign keys",
+    "platforms": "windows"
+  },
+  { "id": "C9", "title": "Sign-ins left behind by other extensions", "platforms": "windows" },
+  { "id": "C10", "title": "A provider of the same name in models.yml", "platforms": "windows" },
+  {
+    "id": "C11",
+    "title": "No traffic before the connection is confirmed, even with old state",
+    "platforms": "windows"
+  },
+  {
+    "id": "C12",
+    "title": "Commands without an interface explain themselves and change nothing",
+    "platforms": "windows"
+  },
+  { "id": "C13", "title": "Signing out and back in", "platforms": "windows" },
+
+  { "id": "D1", "title": "Normal, empty and fully hidden catalogs", "platforms": "windows" },
+  { "id": "D2", "title": "Catalog failures with and without a saved catalog", "platforms": "windows" },
+  { "id": "D3", "title": "A rejected key during a catalog refresh stops inference", "platforms": "windows" },
+  { "id": "D4", "title": "The current model disappears from the catalog", "platforms": "windows" },
+  { "id": "D5", "title": "Concurrent refreshes and refreshes started by OMP", "platforms": "windows" },
+  {
+    "id": "D7",
+    "title": "Capabilities withdrawn by one refresh and restored by the next",
+    "platforms": "windows"
+  },
+  { "id": "D8", "title": "Refreshing without a model change and during a reply", "platforms": "windows" },
+  { "id": "D9", "title": "Status in every connection state", "platforms": "windows" },
+  { "id": "D10", "title": "Complete status with all features", "platforms": "windows" },
+  { "id": "D11", "title": "The oldest supported CLIProxyAPI version", "platforms": "windows" },
+
+  {
+    "id": "R1",
+    "title": "Default routing uses standard Responses and keeps the address prefix",
+    "platforms": "all"
+  },
+  {
+    "id": "R2/chat",
+    "title": "Routing by owner: moonshot, and every owner that keeps the default",
+    "platforms": "windows"
+  },
+  { "id": "R2/messages", "title": "Routing by owner: anthropic", "platforms": "windows" },
+  { "id": "R2/gemini", "title": "Routing by owner: google and antigravity", "platforms": "windows" },
+  {
+    "id": "R3",
+    "title": "Switching routing on and off, with restarts and refused input",
+    "platforms": "all"
+  },
+  { "id": "R4", "title": "Routing stays unchanged when a catalog request fails", "platforms": "windows" },
+  { "id": "R6", "title": "Models and routes are kept while the owner catalog fails", "platforms": "windows" },
+  {
+    "id": "R7",
+    "title": "Overlapping routing changes and a new connection with routing on",
+    "platforms": "windows"
+  },
+  { "id": "R9", "title": "The owner of a model changes", "platforms": "windows" },
+
+  { "id": "B1", "title": "Redirects are never followed", "platforms": "windows" },
+  { "id": "B2", "title": "A key rejected by CLIProxyAPI and refusals from upstream", "platforms": "windows" },
+  { "id": "B3", "title": "Rate limits and overload with OMP retries on and off", "platforms": "windows" },
+  {
+    "id": "B4/responses",
+    "title": "Broken and empty Responses replies are not sent again",
+    "platforms": "windows"
+  },
+  {
+    "id": "B4/chat",
+    "title": "Broken and empty Chat Completions replies are not sent again",
+    "platforms": "windows"
+  },
+  {
+    "id": "B4/messages",
+    "title": "Broken and empty Messages replies are not sent again",
+    "platforms": "windows"
+  },
+  {
+    "id": "B4/gemini",
+    "title": "Broken and empty Gemini replies are not sent again",
+    "platforms": "windows"
+  },
+  { "id": "B5", "title": "Cancelling before text, after text and after a tool call", "platforms": "windows" },
+  { "id": "B6", "title": "Fallback models chosen in OMP", "platforms": "windows" },
+  { "id": "B7", "title": "Gemini errors written into a successful stream", "platforms": "windows" },
+  { "id": "B8/responses", "title": "One message is one Responses request", "platforms": "windows" },
+  { "id": "B8/chat", "title": "One message is one Chat Completions request", "platforms": "windows" },
+  { "id": "B8/messages", "title": "One message is one Messages request", "platforms": "windows" },
+  { "id": "B8/gemini", "title": "One message is one Gemini request", "platforms": "windows" },
+
+  { "id": "W2", "title": "WebSocket is used only when every condition holds", "platforms": "windows" },
+  { "id": "W3", "title": "Failed WebSocket handshakes", "platforms": "windows" },
+  { "id": "W5", "title": "WebSocket disconnects, tool round trips and compaction", "platforms": "windows" },
+  {
+    "id": "W6",
+    "title": "Changing the connection while a WebSocket is open or opening",
+    "platforms": "windows"
+  },
+
+  { "id": "P1/responses", "title": "Limits and input types with Responses", "platforms": "windows" },
+  { "id": "P1/chat", "title": "Limits and input types with Chat Completions", "platforms": "windows" },
+  { "id": "P1/messages", "title": "Limits and input types with Messages", "platforms": "windows" },
+  { "id": "P1/gemini", "title": "Limits and input types with Gemini", "platforms": "windows" },
+  { "id": "P2", "title": "Aliases named like special models can still use tools", "platforms": "windows" },
+  { "id": "P3", "title": "Model overrides written by the user", "platforms": "windows" },
+  { "id": "P4", "title": "Reasoning levels with Responses and Chat Completions", "platforms": "windows" },
+  {
+    "id": "P5/messages",
+    "title": "Reasoning levels and reasoning off with Messages",
+    "platforms": "windows"
+  },
+  { "id": "P5/gemini", "title": "Reasoning levels and reasoning off with Gemini", "platforms": "windows" },
+  { "id": "P6/responses", "title": "Responses models without reasoning levels", "platforms": "windows" },
+  { "id": "P6/chat", "title": "Chat Completions models without reasoning levels", "platforms": "windows" },
+  { "id": "P6/messages", "title": "Messages models without reasoning levels", "platforms": "windows" },
+  { "id": "P6/gemini", "title": "Gemini models without reasoning levels", "platforms": "windows" },
+  { "id": "P7", "title": "The chosen reasoning level is no longer available", "platforms": "windows" },
+  { "id": "P8/responses", "title": "Paired thinking models with Responses", "platforms": "windows" },
+  { "id": "P8/chat", "title": "Paired thinking models with Chat Completions", "platforms": "windows" },
+  { "id": "P8/messages", "title": "Paired thinking models with Messages", "platforms": "windows" },
+  { "id": "P8/gemini", "title": "Paired thinking models with Gemini", "platforms": "windows" },
+
+  { "id": "O1", "title": "System instructions take the right form for each model", "platforms": "windows" },
+  {
+    "id": "O2",
+    "title": "Prompt cache keys stay stable and respect the user's choice",
+    "platforms": "windows"
+  },
+  { "id": "O3", "title": "Changing the reasoning level within a session", "platforms": "windows" },
+  { "id": "O4", "title": "Native grammar tools and function tools together", "platforms": "windows" },
+  { "id": "O5", "title": "Prompt caching with Messages", "platforms": "windows" },
+
+  { "id": "A1", "title": "Web search uses the current connection", "platforms": "windows" },
+  { "id": "A2", "title": "Image generation is refused without a request", "platforms": "windows" },
+  { "id": "S1", "title": "Subagents on the main thread and on worker threads", "platforms": "windows" },
+  { "id": "S2", "title": "Subagents while the connection changes or fails", "platforms": "windows" },
+  { "id": "H1", "title": "Continuing a tool conversation with another protocol", "platforms": "windows" }
+]

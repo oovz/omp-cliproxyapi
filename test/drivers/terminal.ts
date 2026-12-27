@@ -130,13 +130,6 @@ export class TerminalSession implements AsyncDisposable {
     for (const key of keys) this.#write(KEYS[key]);
   }
 
-  /** Type a line, wait until the program shows it, then press Enter. */
-  async submit(line: string, options?: WaitOptions): Promise<void> {
-    this.type(line);
-    await this.waitFor(line, options);
-    this.press("enter");
-  }
-
   /** Wait for a prompt, then answer it. */
   async answer(prompt: string | RegExp, line: string, options?: WaitOptions): Promise<void> {
     await this.waitFor(prompt, options);
