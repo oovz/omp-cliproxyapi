@@ -262,7 +262,9 @@ function isolatedEnvironment(root: string): Record<string, string> {
     OMP_AUTH_ENCRYPT: "false",
     // Shared between profiles: OMP would otherwise unpack its native library into each new home.
     PI_NATIVES_DIR: join(releaseCacheDir(), "natives"),
+    // OMP's background service otherwise stays for up to 15 seconds after the last session.
     OMP_DAEMON_IDLE_GRACE_MS: "250",
+    OMP_DAEMON_RESUME_LEASE_GRACE_MS: "250",
     HTTP_PROXY: UNUSABLE_PROXY,
     HTTPS_PROXY: UNUSABLE_PROXY,
     NO_PROXY: "127.0.0.1,localhost",

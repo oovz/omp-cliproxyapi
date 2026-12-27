@@ -1,0 +1,7 @@
+[
+  {
+    "id": "SMOKE",
+    "title": "The extension loads in OMP beside a running CLIProxyAPI without contacting it",
+    "platforms": "all"
+  }
+]
