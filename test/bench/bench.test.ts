@@ -1,0 +1,401 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { deltaText, json, readStream, send } from "./client.ts";
+import { type Bench, startBench } from "./index.ts";
+import { ENHANCED_CATALOG, OWNERSHIP_CATALOG } from "./proxy.ts";
+
+const CODEX = "acme/coder";
+const CHAT = "acme/writer";
+const PROMPT = "prompt-marker-4711";
+const INSTRUCTIONS = "instruction-marker-4712";
+
+let bench: Bench;
+beforeAll(async () => {
+  bench = await startBench({
+    probe: ({ body }) => ({ prompts: JSON.stringify(body).split(PROMPT).length - 1 }),
+  });
+}, 120_000);
+afterAll(() => bench?.[Symbol.asyncDispose]());
+beforeEach(() => bench.reset());
+
+const ask = (model: string, init?: RequestInit, port = "main") =>
+  send(
+    bench.proxy.url(port),
+    "/v1/responses",
+    bench.keys.primary,
+    { model, stream: true, instructions: INSTRUCTIONS, input: [{ role: "user", content: PROMPT }] },
+    init,
+  );
+const only = <T>(items: T[]): T => {
+  expect(items).toHaveLength(1);
+  return items[0] as T;
+};
+/** Whether a promise is still pending after a moment. */
+const pending = (promise: Promise<unknown>) =>
+  Promise.race([promise.then(() => false), Bun.sleep(150).then(() => true)]);
+
+describe("normal operation", () => {
+  test.each([
+    [CODEX, "codex", "gpt-6.1-sol"],
+    [CHAT, "chat", "kimi-k2"],
+  ] as const)("%s answers a direct request to CLIProxyAPI", async (model, kind, upstreamModel) => {
+    bench.upstreams[kind].enqueue({ text: "forty-two" });
+    const reply = await readStream(
+      await send(bench.cpa.url, "/v1/responses", bench.keys.primary, { model, stream: true, input: PROMPT }),
+    );
+    expect(reply.status).toBe(200);
+    expect(reply.broken).toBe(false);
+    expect(deltaText(reply.events)).toBe("forty-two");
+    expect(reply.events.at(-1).type).toBe("response.completed");
+
+    const received = only(bench.upstreams[kind].requests);
+    expect(received.body?.model).toBe(upstreamModel);
+    // The channel credential goes upstream, never the client key.
+    expect(received.keys).toEqual({ authorization: kind === "chat" ? "channel:moonshot" : "channel:codex" });
+    expect(received.outcome).toBe("complete");
+    expect(bench.proxy.requests).toEqual([]);
+  });
+
+  test("Chat clients get streamed and whole replies", async () => {
+    const body = { model: CHAT, messages: [{ role: "user", content: PROMPT }] };
+    const url = bench.proxy.url("main");
+    const streamed = await readStream(
+      await send(url, "/v1/chat/completions", bench.keys.primary, { ...body, stream: true }),
+    );
+    expect(streamed.events.map((event) => event.choices[0]?.delta.content ?? "").join("")).toBe("OK");
+    const whole = await json(send(url, "/v1/chat/completions", bench.keys.primary, body));
+    expect(whole.choices[0].message.content).toBe("OK");
+  });
+
+  test.each([
+    [CODEX, "codex"],
+    [CHAT, "chat"],
+  ] as const)("%s calls a function and receives its result", async (model, kind) => {
+    bench.upstreams[kind].respond(({ record }) =>
+      record.body?.turns.some((turn) => /output|result/.test(turn.kind))
+        ? { text: "done" }
+        : { tools: [{ name: "lookup", arguments: { city: "Oslo" } }] },
+    );
+    const tools = [{ type: "function", name: "lookup", parameters: { type: "object", properties: {} } }];
+    const input: unknown[] = [{ role: "user", content: PROMPT }];
+    const request = () =>
+      send(bench.proxy.url("main"), "/v1/responses", bench.keys.primary, {
+        model,
+        stream: true,
+        tools,
+        input,
+      });
+
+    const first = await readStream(await request());
+    const call = first.events.find((event) => event.type === "response.output_item.done").item;
+    expect(call).toMatchObject({ type: "function_call", name: "lookup" });
+    expect(JSON.parse(call.arguments)).toEqual({ city: "Oslo" });
+
+    input.push(
+      { type: "function_call", call_id: call.call_id, name: call.name, arguments: call.arguments },
+      { type: "function_call_output", call_id: call.call_id, output: "rain" },
+    );
+    expect(deltaText((await readStream(await request())).events)).toBe("done");
+
+    // The records link the call and its result by label, on both sides of CLIProxyAPI.
+    const client = bench.proxy.requests[1]?.body?.turns.flatMap((turn) => turn.call ?? []) ?? [];
+    expect(client).toHaveLength(2);
+    expect(new Set(client).size).toBe(1);
+    const upstream = bench.upstreams[kind].requests[1]?.body?.turns.flatMap((turn) => turn.call ?? []) ?? [];
+    expect(upstream).toHaveLength(2);
+    expect(new Set(upstream).size).toBe(1);
+  });
+
+  test("a Codex channel passes a freeform tool call through", async () => {
+    bench.upstreams.codex.enqueue({ tools: [{ name: "patch", input: "*** Begin" }] });
+    const { events } = await readStream(
+      await send(bench.proxy.url("main"), "/v1/responses", bench.keys.primary, {
+        model: CODEX,
+        stream: true,
+        input: PROMPT,
+        tools: [{ type: "custom", name: "patch" }],
+      }),
+    );
+    expect(events.find((event) => event.type === "response.output_item.done").item).toMatchObject({
+      type: "custom_tool_call",
+      name: "patch",
+      input: "*** Begin",
+    });
+  });
+
+  test("a WebSocket conversation passes through to CLIProxyAPI", async () => {
+    bench.upstreams.codex.enqueue({ text: "over the socket" });
+    const url = `${bench.proxy.url("team").replace("http", "ws")}/v1/responses`;
+    const socket = new WebSocket(url, { headers: { authorization: `Bearer ${bench.keys.primary}` } });
+    // biome-ignore lint/suspicious/noExplicitAny: Responses events
+    const events: any[] = [];
+    await new Promise<void>((resolve, reject) => {
+      socket.onopen = () =>
+        socket.send(
+          JSON.stringify({
+            type: "response.create",
+            model: CODEX,
+            input: [{ type: "message", role: "user", content: [{ type: "input_text", text: PROMPT }] }],
+          }),
+        );
+      socket.onmessage = ({ data }) => {
+        events.push(JSON.parse(String(data)));
+        if (events.at(-1).type === "response.completed") resolve();
+      };
+      socket.onerror = () => reject(new Error("WebSocket failed"));
+      socket.onclose = () => reject(new Error(`WebSocket closed after ${events.at(-1)?.type}`));
+    });
+    socket.close();
+    expect(deltaText(events)).toBe("over the socket");
+    expect(only(bench.proxy.requests)).toMatchObject({
+      upgrade: true,
+      path: "/team/v1/v1/responses",
+      keys: { authorization: "primary" },
+      client: { status: 101 },
+      cpa: { path: "/v1/responses", status: 101 },
+    });
+  });
+});
+
+describe("upstream faults", () => {
+  test.each([
+    [CODEX, "codex"],
+    [CHAT, "chat"],
+  ] as const)("%s: a status reaches the client after one upstream request", async (model, kind) => {
+    for (const status of [429, 503, 403]) {
+      bench.reset();
+      bench.upstreams[kind].enqueue({ status, headers: { "retry-after": "7" } });
+      const response = await ask(model);
+      expect(response.status).toBe(status);
+      await response.text();
+      expect(only(bench.upstreams[kind].requests)).toMatchObject({ status, faults: [`status:${status}`] });
+    }
+    // The failures above must not make CLIProxyAPI rest the only credential.
+    expect((await readStream(await ask(model))).events.at(-1).type).toBe("response.completed");
+  });
+
+  test.each([
+    [CODEX, "codex"],
+    [CHAT, "chat"],
+  ] as const)("%s: the stream breaks at the chosen point", async (model, kind) => {
+    const upstream = bench.upstreams[kind];
+    const tools = [{ name: "lookup", arguments: { city: "Oslo" } }];
+    const run = async (cut: "connection" | "headers" | "first-text" | "text" | "tools") => {
+      bench.reset();
+      upstream.enqueue({ text: "abcdef", tools, cut });
+      const result = await readStream(await ask(model));
+      const record = only(upstream.requests);
+      expect(record.faults).toEqual([`cut:${cut}`]);
+      expect(record.outcome).toBe("cut");
+      const types = result.events.map((event) => event.type);
+      expect(types).not.toContain("response.completed");
+      return { ...result, text: deltaText(result.events), types };
+    };
+    expect((await run("connection")).status).toBeGreaterThanOrEqual(500);
+    expect((await run("headers")).text).toBe("");
+    expect((await run("first-text")).text).toBe("abc");
+    const text = await run("text");
+    expect(text.text).toBe("abcdef");
+    expect(text.types).not.toContain("response.function_call_arguments.delta");
+    const tool = await run("tools");
+    expect(tool.text).toBe("abcdef");
+    expect(tool.types).toContain("response.function_call_arguments.delta");
+  });
+
+  test("a reply waits before its headers or in the middle", async () => {
+    const start = Promise.withResolvers<void>();
+    const middle = Promise.withResolvers<void>();
+    bench.upstreams.codex.enqueue({
+      text: "abcdef",
+      delay: start.promise,
+      stall: { after: "first-text", until: middle.promise },
+    });
+    const response = ask(CODEX);
+    expect(await pending(response)).toBe(true);
+    start.resolve();
+    const reading = readStream(await response);
+    expect(await pending(reading)).toBe(true);
+    const record = only(bench.upstreams.codex.requests);
+    expect(record.faults).toEqual(["delay", "stall:first-text"]);
+    expect(record.outcome).toBe("pending");
+    middle.resolve();
+    expect(deltaText((await reading).events)).toBe("abcdef");
+  });
+
+  test("cancelling during a stall reaches the upstream", async () => {
+    bench.upstreams.codex.enqueue({ stall: { after: "first-text", until: new Promise(() => {}) } });
+    const abort = new AbortController();
+    const response = await ask(CODEX, { signal: abort.signal });
+    const reading = readStream(response);
+    expect(await pending(reading)).toBe(true);
+    abort.abort();
+    expect((await reading).broken).toBe(true);
+    await Bun.sleep(300);
+    expect(only(bench.upstreams.codex.requests).outcome).toBe("caller-closed");
+    expect(only(bench.proxy.requests).client.outcome).toBe("closed");
+  });
+
+  test("a script that cannot take effect is reported instead of passing silently", async () => {
+    bench.upstreams.codex.enqueue({ text: "no tools here", cut: "tools" });
+    expect((await ask(CODEX)).status).toBe(500);
+    expect(only(bench.upstreams.codex.requests).faults[0]).toStartWith("bench-error:");
+  });
+});
+
+describe("observing proxy", () => {
+  const catalog = (port = "main") =>
+    send(bench.proxy.url(port), "/v1/models?client_version=pi", bench.keys.primary);
+
+  test("ports keep their own mount prefix and refuse other paths", async () => {
+    expect(bench.proxy.url("team")).toEndWith("/team/v1");
+    expect((await catalog("team")).status).toBe(200);
+    const outside = await send(new URL(bench.proxy.url("team")).origin, "/v1/models", bench.keys.primary);
+    expect(outside.status).toBe(404);
+    expect(bench.proxy.requests).toMatchObject([
+      {
+        port: "team",
+        mounted: true,
+        path: "/team/v1/v1/models?client_version=pi",
+        cpa: { path: "/v1/models?client_version=pi", status: 200 },
+      },
+      { port: "team", mounted: false, path: "/v1/models", client: { status: 404 }, cpa: null },
+    ]);
+  });
+
+  test("CLIProxyAPI itself rejects unknown and missing keys", async () => {
+    const url = bench.proxy.url("main");
+    const rejected = await send(url, "/v1/models", bench.keys.rejected);
+    expect([rejected.status, await rejected.json()]).toEqual([401, { error: "Invalid API key" }]);
+    const missing = await fetch(`${url}/v1/models`);
+    expect([missing.status, await missing.json()]).toEqual([401, { error: "Missing API key" }]);
+    expect((await send(url, "/v1/models", bench.keys.secondary)).status).toBe(200);
+    expect(bench.proxy.requests.map((request) => request.keys)).toEqual([
+      { authorization: "rejected" },
+      {},
+      { authorization: "secondary" },
+    ]);
+  });
+
+  test("catalog content can be edited or replaced", async () => {
+    bench.proxy.inject({
+      path: ENHANCED_CATALOG,
+      times: 1,
+      rewrite: ({ models }) => ({ models: models.filter((model: { slug: string }) => model.slug === CHAT) }),
+    });
+    const edited = await json(catalog());
+    expect(edited.models.map((model: { slug: string }) => model.slug)).toEqual([CHAT]);
+    expect((await json(catalog())).models).toHaveLength(2);
+
+    const data = [{ id: CODEX, object: "model", owned_by: "anthropic" }];
+    bench.proxy.inject({ path: OWNERSHIP_CATALOG, respond: { body: { object: "list", data } } });
+    const replaced = await send(bench.proxy.url("main"), "/v1/models", bench.keys.primary);
+    expect((await json(replaced)).data).toEqual(data);
+    expect(bench.proxy.requests.at(-1)?.cpa).toBeNull();
+    expect(bench.proxy.injections).toMatchObject([
+      { action: "rewrite" },
+      { action: "respond", detail: "200" },
+    ]);
+  });
+
+  test("a status with headers replaces the answer on one port only", async () => {
+    const injection = bench.proxy.inject({
+      port: "main",
+      path: "/v1/responses",
+      headers: { "retry-after": "3" },
+      respond: { status: 529, body: "<html>busy</html>" },
+    });
+    const refused = await ask(CODEX);
+    expect(refused.status).toBe(529);
+    expect(refused.headers.get("retry-after")).toBe("3");
+    expect(await refused.text()).toBe("<html>busy</html>");
+    expect(bench.upstreams.codex.requests).toEqual([]);
+    expect((await readStream(await ask(CODEX, {}, "team"))).status).toBe(200);
+    expect(injection.fired).toBe(1);
+
+    injection[Symbol.dispose]();
+    expect((await readStream(await ask(CODEX))).status).toBe(200);
+  });
+
+  test("headers can be added to a real answer", async () => {
+    bench.proxy.inject({ path: "/v1/responses", headers: { "x-injected": "yes" } });
+    const reply = await readStream(await ask(CODEX));
+    expect(reply.headers.get("x-injected")).toBe("yes");
+    expect(reply.events.at(-1).type).toBe("response.completed");
+    expect(only(bench.proxy.injections)).toMatchObject({ action: "headers", detail: "x-injected" });
+  });
+
+  test("a redirect points at another port and mount prefix", async () => {
+    const to = `${bench.proxy.url("team")}/v1/responses`;
+    bench.proxy.inject({ port: "main", redirect: { status: 308, to } });
+    const refused = await ask(CODEX, { redirect: "manual" });
+    expect([refused.status, refused.headers.get("location")]).toEqual([308, to]);
+    // A client that does not follow never reaches the second port.
+    expect(bench.proxy.requests.filter((request) => request.port === "team")).toEqual([]);
+    expect(only(bench.proxy.injections)).toMatchObject({
+      action: "redirect",
+      detail: "308 to /team/v1/v1/responses",
+    });
+
+    // A client that follows does arrive, so an empty second port is meaningful. Its key is dropped on the way.
+    expect((await ask(CODEX, { redirect: "follow" })).status).toBe(401);
+    expect(bench.proxy.requests.filter((request) => request.port === "team")).toMatchObject([{ keys: {} }]);
+  });
+
+  test("an answer can be held back until released", async () => {
+    const gate = Promise.withResolvers<void>();
+    bench.proxy.inject({ path: ENHANCED_CATALOG, delay: gate.promise });
+    const response = catalog();
+    expect(await pending(response)).toBe(true);
+    expect(only(bench.proxy.requests).cpa).toBeNull();
+    gate.resolve();
+    expect((await response).status).toBe(200);
+    expect(only(bench.proxy.injections)).toMatchObject({
+      action: "delay",
+      request: bench.proxy.requests[0]?.id,
+    });
+  });
+
+  test("the client side breaks before or after the response headers", async () => {
+    bench.proxy.inject({ path: "/v1/responses", times: 1, cut: "before-headers" });
+    await expect(ask(CODEX)).rejects.toThrow();
+    bench.proxy.inject({ path: "/v1/responses", times: 1, cut: "after-headers" });
+    const response = await ask(CODEX);
+    expect(response.status).toBe(200);
+    expect((await readStream(response)).broken).toBe(true);
+
+    expect(bench.proxy.requests.map((request) => request.client)).toEqual([
+      { status: null, outcome: "cut" },
+      { status: 200, outcome: "cut" },
+    ]);
+    expect(bench.proxy.injections).toMatchObject([
+      { action: "cut", detail: "before-headers" },
+      { action: "cut", detail: "after-headers" },
+    ]);
+    // Both requests had really been delivered.
+    expect(bench.upstreams.codex.requests).toHaveLength(2);
+  });
+
+  test("an injection must have one clear effect", () => {
+    expect(() => bench.proxy.inject({ path: "/v1/models" })).toThrow();
+    expect(() => bench.proxy.inject({ cut: "after-headers", respond: {} })).toThrow();
+  });
+});
+
+test("records hold equality labels and facts, but no keys or content", async () => {
+  const { primary, secondary, rejected } = bench.keys;
+  await (await ask(CODEX)).text();
+  await (await ask(CODEX)).text();
+  await (await fetch(`${bench.proxy.url("main")}/v1beta/models?key=${secondary}`)).text();
+  await (await send(bench.proxy.url("main"), "/v1/models", rejected)).text();
+
+  const [first, second, query] = bench.proxy.requests;
+  expect(first?.body?.instructions).toMatch(/^instructions#\d+$/);
+  expect(second?.body?.instructions).toBe(first?.body?.instructions as string);
+  expect(bench.upstreams.codex.requests[0]?.body?.instructions).toBe(first?.body?.instructions as string);
+  expect(first?.probe).toEqual({ prompts: 1 });
+  expect(query).toMatchObject({ path: "/v1beta/models?key=secondary", keys: { "query:key": "secondary" } });
+
+  const evidence = JSON.stringify(bench.evidence());
+  for (const secret of [primary, secondary, rejected, "sk-bench-", PROMPT, INSTRUCTIONS]) {
+    expect(evidence).not.toContain(secret);
+  }
+});
