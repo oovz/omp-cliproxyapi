@@ -1,0 +1,323 @@
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  request as openRequest,
+  type ServerResponse,
+} from "node:http";
+import { connect, type Socket } from "node:net";
+import { cutAfterFlush, type Delay, listen, readAll, sendBody, waitWhileOpen } from "./http.ts";
+import type { Recorder, RequestRecord } from "./record.ts";
+
+export interface ProxyPort {
+  name: string;
+  /** Mount prefix, empty or like `/team/v1`. Requests outside it get a 404 and never reach CLIProxyAPI. */
+  mount: string;
+}
+
+/** Matches the catalog that decides which models are visible. */
+export const ENHANCED_CATALOG = /^\/v1\/models\?(.*&)?client_version=/;
+/** Matches the plain model list, which carries `owned_by`. */
+export const OWNERSHIP_CATALOG = /^\/v1\/models$/;
+
+/**
+ * A change to matching requests. `delay` and `headers` combine with everything.
+ * At most one of `respond`, `redirect`, `rewrite` and `cut` may be set.
+ */
+export interface Injection {
+  /** Port name. Omit to match every port. */
+  port?: string;
+  method?: string;
+  /** Path and query below the mount prefix. Strings match exactly. */
+  path?: string | RegExp;
+  /** Number of requests to change. Defaults to all. */
+  times?: number;
+  /** Wait before anything else happens, including the request to CLIProxyAPI. */
+  delay?: Delay;
+  /** Extra response headers. */
+  headers?: Record<string, string>;
+  /** Answer without asking CLIProxyAPI. Strings are sent verbatim, other bodies as JSON. */
+  respond?: { status?: number; body?: unknown };
+  /** Redirect without asking CLIProxyAPI. `to` is an absolute URL. Status defaults to 307. */
+  redirect?: { status?: 301 | 302 | 303 | 307 | 308; to: string };
+  /** Edit the JSON CLIProxyAPI answered with. */
+  // biome-ignore lint/suspicious/noExplicitAny: the shape depends on the endpoint
+  rewrite?: (body: any) => unknown;
+  /** Let CLIProxyAPI handle the request, then drop the connection to the client. */
+  cut?: "before-headers" | "after-headers";
+}
+
+export interface InjectionRecord {
+  /** Milliseconds since the bench started. */
+  at: number;
+  /** `id` of the changed request. */
+  request: number;
+  port: string;
+  action: "delay" | "headers" | "respond" | "redirect" | "rewrite" | "cut";
+  detail: string;
+}
+
+export interface ProxyRecord extends RequestRecord {
+  port: string;
+  /** False when the path was outside the mount prefix of the port. */
+  mounted: boolean;
+  upgrade: boolean;
+  /** What the client got. */
+  client: { status: number | null; outcome: "pending" | "complete" | "cut" | "closed" };
+  /** What was sent on to CLIProxyAPI and the status it answered. Null when nothing was sent. */
+  cpa: { path: string; status: number | null } | null;
+}
+
+export interface ActiveInjection extends Disposable {
+  /** Requests changed so far. */
+  readonly fired: number;
+}
+
+export interface ObservingProxy extends AsyncDisposable {
+  /** Service root address of a port, including its mount prefix. */
+  url(port: string): string;
+  requests: ProxyRecord[];
+  injections: InjectionRecord[];
+  /** The first active injection that matches a request applies. Disposing the result removes it. */
+  inject(injection: Injection): ActiveInjection;
+  /** Forget records and injections. */
+  reset(): void;
+}
+
+class Rule implements ActiveInjection {
+  fired = 0;
+
+  constructor(
+    readonly injection: Injection,
+    readonly remove: () => void,
+  ) {
+    const { respond, redirect, rewrite, cut } = injection;
+    const exclusive = [respond, redirect, rewrite, cut].filter((action) => action !== undefined).length;
+    if (exclusive > 1) throw new Error("An injection takes one of respond, redirect, rewrite and cut");
+    if (exclusive === 0 && injection.delay === undefined && !injection.headers) {
+      throw new Error("The injection changes nothing");
+    }
+  }
+
+  matches(port: string, method: string, path: string): boolean {
+    const { injection } = this;
+    if (this.fired >= (injection.times ?? Number.POSITIVE_INFINITY)) return false;
+    if (injection.port !== undefined && injection.port !== port) return false;
+    if (injection.method !== undefined && injection.method !== method) return false;
+    if (injection.path === undefined) return true;
+    return typeof injection.path === "string" ? injection.path === path : injection.path.test(path);
+  }
+
+  [Symbol.dispose](): void {
+    this.remove();
+  }
+}
+
+/** Path below the mount prefix, or null when the request is outside it. */
+function belowMount(mount: string, path: string): string | null {
+  return path.startsWith(`${mount}/`) ? path.slice(mount.length) : null;
+}
+
+export async function startProxy(
+  target: string,
+  ports: ProxyPort[],
+  recorder: Recorder,
+): Promise<ObservingProxy> {
+  const cpa = new URL(target);
+  const requests: ProxyRecord[] = [];
+  const injections: InjectionRecord[] = [];
+  let rules: Rule[] = [];
+
+  function open(port: ProxyPort, request: IncomingMessage, upgrade: boolean): ProxyRecord {
+    const record: ProxyRecord = {
+      ...recorder.open(request),
+      port: port.name,
+      mounted: belowMount(port.mount, request.url ?? "") !== null,
+      upgrade,
+      client: { status: null, outcome: "pending" },
+      cpa: null,
+    };
+    requests.push(record);
+    return record;
+  }
+
+  async function handle(port: ProxyPort, request: IncomingMessage, response: ServerResponse) {
+    const record = open(port, request, false);
+    const { client } = record;
+    response.once("finish", () => {
+      if (client.outcome === "pending") client.outcome = "complete";
+    });
+    response.once("close", () => {
+      if (client.outcome === "pending") client.outcome = "closed";
+    });
+    const answer = (status: number, headers: Record<string, string>, body?: unknown) => {
+      client.status = status;
+      sendBody(response, status, headers, body);
+    };
+
+    const raw = await readAll(request);
+    recorder.readBody(record, raw);
+    const path = belowMount(port.mount, request.url ?? "");
+    if (path === null) return answer(404, {}, "Outside the mount prefix");
+
+    const rule = rules.find((candidate) => candidate.matches(port.name, record.method, path));
+    if (rule) rule.fired += 1;
+    const { delay, headers: extra = {}, respond, redirect, rewrite, cut } = rule?.injection ?? {};
+    const log = (action: InjectionRecord["action"], detail: string) =>
+      injections.push({ at: recorder.now(), request: record.id, port: port.name, action, detail });
+
+    if (delay !== undefined) {
+      log("delay", typeof delay === "number" ? `${delay} ms` : "until released");
+      if (!(await waitWhileOpen(delay, response))) return;
+    }
+    const logHeaders = () => {
+      if (Object.keys(extra).length > 0) log("headers", Object.keys(extra).join(", "));
+    };
+    if (respond) {
+      const { status = 200, body } = respond;
+      logHeaders();
+      log("respond", String(status));
+      return answer(status, extra, body);
+    }
+    if (redirect) {
+      const { status = 307, to } = redirect;
+      logHeaders();
+      log("redirect", `${status} to ${new URL(to).pathname}`);
+      return answer(status, { ...extra, location: to });
+    }
+
+    const sent = { path: belowMount(port.mount, record.path) ?? "", status: null as number | null };
+    record.cpa = sent;
+    const headers: IncomingHttpHeaders = { ...request.headers, host: cpa.host };
+    // An edited body has to be readable, so CLIProxyAPI must not compress it.
+    if (rewrite) delete headers["accept-encoding"];
+    const forwarded = openRequest({
+      host: cpa.hostname,
+      port: cpa.port,
+      method: request.method,
+      path,
+      headers,
+      agent: false,
+    });
+    response.once("close", () => forwarded.destroy());
+    const answered = new Promise<IncomingMessage>((resolve, reject) => {
+      forwarded.once("response", resolve);
+      forwarded.on("error", reject);
+    });
+    forwarded.end(raw);
+    let reply: IncomingMessage;
+    try {
+      reply = await answered;
+    } catch (error) {
+      if (response.destroyed) return;
+      return answer(502, {}, `Bench: CLIProxyAPI did not answer: ${(error as Error).message}`);
+    }
+    const status = reply.statusCode ?? 0;
+    sent.status = status;
+    if (cut === "before-headers") {
+      client.outcome = "cut";
+      log("cut", cut);
+      response.socket?.destroy();
+      return;
+    }
+    if (rewrite) {
+      const body = rewrite(JSON.parse((await readAll(reply)).toString("utf8")));
+      logHeaders();
+      log("rewrite", String(status));
+      return answer(status, extra, body);
+    }
+
+    client.status = status;
+    logHeaders();
+    response.writeHead(status, { ...reply.headers, ...extra });
+    response.flushHeaders();
+    if (cut === "after-headers") {
+      client.outcome = "cut";
+      log("cut", cut);
+      cutAfterFlush(response);
+      return;
+    }
+    // CLIProxyAPI breaking off must look the same to the client, not like a finished response.
+    reply.once("error", () => response.destroy());
+    reply.once("aborted", () => response.destroy());
+    reply.pipe(response);
+  }
+
+  /** WebSocket connections pass through byte by byte. Injections do not apply to them. */
+  function upgrade(port: ProxyPort, request: IncomingMessage, socket: Socket, head: Buffer) {
+    const record = open(port, request, true);
+    const { client } = record;
+    socket.on("error", () => socket.destroy());
+    socket.once("close", () => {
+      if (client.outcome === "pending") client.outcome = "closed";
+    });
+    const path = belowMount(port.mount, request.url ?? "");
+    if (path === null) {
+      client.status = 404;
+      client.outcome = "complete";
+      socket.end("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+      return;
+    }
+    const sent = { path: belowMount(port.mount, record.path) ?? "", status: null as number | null };
+    record.cpa = sent;
+    const upstream = connect(Number(cpa.port), cpa.hostname, () => {
+      const lines = [`${request.method} ${path} HTTP/1.1`];
+      for (let index = 0; index < request.rawHeaders.length; index += 2) {
+        const name = request.rawHeaders[index] ?? "";
+        lines.push(`${name}: ${name.toLowerCase() === "host" ? cpa.host : request.rawHeaders[index + 1]}`);
+      }
+      upstream.write(`${lines.join("\r\n")}\r\n\r\n`);
+      upstream.write(head);
+      socket.pipe(upstream);
+      upstream.pipe(socket);
+    });
+    upstream.once("data", (chunk: Buffer) => {
+      const status = Number(/^HTTP\/1\.1 (\d{3})/.exec(chunk.toString("latin1"))?.[1]);
+      sent.status = status;
+      client.status = status;
+    });
+    upstream.on("error", () => socket.destroy());
+    upstream.once("close", () => socket.destroy());
+    socket.once("close", () => upstream.destroy());
+  }
+
+  await using started = new AsyncDisposableStack();
+  const urls = new Map<string, string>();
+  for (const port of ports) {
+    const server = createServer((request, response) => {
+      handle(port, request, response).catch((error: Error) => {
+        // The client disconnecting while it sends is part of a scenario. Anything else is a bench mistake.
+        if (response.destroyed) return;
+        if (response.headersSent) response.destroy();
+        else sendBody(response, 500, {}, `Bench: ${error.message}`);
+      });
+    });
+    server.on("upgrade", (request, socket, head) => upgrade(port, request, socket as Socket, head));
+    const listener = started.use(await listen(server));
+    urls.set(port.name, `http://127.0.0.1:${listener.port}${port.mount}`);
+  }
+  const listeners = started.move();
+
+  return {
+    url(port) {
+      const url = urls.get(port);
+      if (!url) throw new Error(`The proxy has no port named "${port}"`);
+      return url;
+    },
+    requests,
+    injections,
+    inject(injection) {
+      const rule: Rule = new Rule(injection, () => {
+        rules = rules.filter((other) => other !== rule);
+      });
+      rules.push(rule);
+      return rule;
+    },
+    reset() {
+      requests.length = 0;
+      injections.length = 0;
+      rules = [];
+    },
+    [Symbol.asyncDispose]: () => listeners.disposeAsync(),
+  };
+}
