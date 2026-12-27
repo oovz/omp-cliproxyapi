@@ -1,0 +1,12 @@
+# Local planning and agent documents
+/.scratch/
+/docs/
+/AGENTS.md
+/GLOSSARY.md
+
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+*.tgz
+*.log
