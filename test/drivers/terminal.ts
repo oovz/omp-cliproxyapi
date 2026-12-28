@@ -126,6 +126,11 @@ export class TerminalSession implements AsyncDisposable {
     this.#write(text);
   }
 
+  /** Send text as a terminal does for a paste. A program can treat this differently from typing. */
+  paste(text: string): void {
+    this.#write(`\x1b[200~${text}\x1b[201~`);
+  }
+
   press(...keys: Key[]): void {
     for (const key of keys) this.#write(KEYS[key]);
   }
@@ -138,18 +143,22 @@ export class TerminalSession implements AsyncDisposable {
   }
 
   /**
-   * Type into a field that must hide its input. Fails unless one mask character appears for each
-   * typed character and no part of the value longer than three characters is ever drawn.
+   * Type or paste into a field that must hide its input. Fails unless one mask character appears for
+   * each character and no part of the value longer than three characters is ever drawn.
    * The value is also removed from later failure messages.
    */
-  async typeSecret(value: string, { timeout = DEFAULT_TIMEOUT_MS }: WaitOptions = {}): Promise<void> {
+  async typeSecret(
+    value: string,
+    { timeout = DEFAULT_TIMEOUT_MS, paste = false }: WaitOptions & { paste?: boolean } = {},
+  ): Promise<void> {
     if (value.length < 8)
       throw new Error("Use a secret of at least 8 characters, so that leaks are recognizable");
     this.#secrets.add(value);
     const parts = recognizableParts(value, this.screen());
     const masksBefore = this.#maskCount();
     const framesBefore = this.#frames.length;
-    this.type(value);
+    if (paste) this.paste(value);
+    else this.type(value);
     const outcome = await this.#until(() => {
       if (this.#frames.slice(framesBefore).some((frame) => containsAny(frame, parts))) return "visible";
       return this.#maskCount() - masksBefore >= value.length ? "masked" : undefined;
