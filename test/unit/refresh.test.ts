@@ -1,75 +1,26 @@
-import { afterEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { rmSync } from "node:fs";
-import { closeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
-import { discoverAuthStorage, type ExtensionAPI, type ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
+import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
 import { describeFailure, refreshModels, watchModels } from "../../src/catalog/main-session.ts";
-import { beginConnecting, connect } from "../../src/connection/connect.ts";
 import { updateConfig } from "../../src/profile/config.ts";
-import { registerProvider } from "../../src/provider/index.ts";
 import { trackSession } from "../../src/sessions.ts";
 import { modelListStatus } from "../../src/status/model-list.ts";
-import { CONFIG, KEY, SNAPSHOT, serve, useEmptyProfile } from "./support.ts";
+import { list, useRegistry } from "./registry.ts";
+import { CONFIG, SNAPSHOT, useEmptyProfile } from "./support.ts";
 
 // Refreshes through OMP's own model registry and credential store. Only the session around them is a stand-in.
 
 type Model = NonNullable<ExtensionContext["model"]>;
 
-const stack: (() => unknown)[] = [];
-afterEach(async () => {
-  for (const undo of stack.splice(0).toReversed()) await undo();
-});
-// After the lines above, so that nothing is open any more when the files are deleted.
+const { connected, atEnd } = useRegistry();
 const profile = useEmptyProfile();
 
-const list = (models: Record<string, object>) =>
-  Response.json({
-    models: Object.entries(models).map(([slug, row]) => ({ slug, visibility: "list", ...row })),
-  });
 const REJECTED = () => Response.json({ error: "Invalid API key" }, { status: 401 });
 const DOWN = () => new Response("", { status: 503 });
 const LEVELS = (...efforts: string[]) => ({
   supported_reasoning_levels: efforts.map((effort) => ({ effort })),
 });
-
-/** CLIProxyAPI with one model `a`, a profile that is signed in to it, and OMP's registry with its list. */
-async function connected() {
-  const cpa = {
-    answer: (): Response | Promise<Response> => list({ a: {} }),
-    requests: 0,
-  };
-  const server = serve(() => {
-    cpa.requests += 1;
-    return cpa.answer();
-  });
-  stack.push(() => server[Symbol.asyncDispose]());
-  const storage = await discoverAuthStorage();
-  stack.push(() => storage.close());
-  const from = beginConnecting(storage);
-  await connect({ from, candidates: [server.url], key: KEY, storage });
-  const modelRegistry = new ModelRegistry(storage, profile.path("models.yml"));
-  stack.push(() => {
-    modelRegistry.dispose();
-    closeModelCache();
-  });
-  registerProvider({
-    registerProvider: (name: string, config: never) => modelRegistry.registerProvider(name, config, "test"),
-  } as never);
-  expect(await refreshModels({ modelRegistry })).toEqual({ models: 1 });
-  cpa.requests = 0;
-
-  return {
-    cpa,
-    modelRegistry,
-    offered: () => modelRegistry.getProviderModels("cliproxyapi").map(({ id }) => id),
-    model: (id: string) => modelRegistry.getProviderModels("cliproxyapi").find((model) => model.id === id),
-    /** What OMP does by itself, for example when the user opens the list of models. */
-    refreshByOmp: async () => {
-      await modelRegistry.refreshDiscoverableProviders(["cliproxyapi"], "online");
-      await Bun.sleep(0);
-    },
-  };
-}
 
 /** One instance of the extension in a session of OMP. `adopt` is what OMP makes of a model it is given. */
 function openSession(
@@ -111,7 +62,7 @@ function openSession(
   } as unknown as ExtensionAPI;
   trackSession(pi);
   watchModels(pi);
-  stack.push(() => session.emit("session_shutdown"));
+  atEnd(() => session.emit("session_shutdown"));
   return { ...session, session };
 }
 
@@ -415,6 +366,11 @@ test("a failed refresh at the start is reported with what is left", async () => 
 
 test("a protocol in modelOverrides does not cause a refresh at every start", async () => {
   const { cpa, modelRegistry, model } = await connected();
+  // OMP remembers the content of this file for every registry of the process.
+  atEnd(() => {
+    rmSync(profile.path("models.yml"));
+    return modelRegistry.refresh("offline");
+  });
   profile.write("models.yml", {
     providers: { cliproxyapi: { modelOverrides: { a: { api: "openai-completions" } } } },
   });

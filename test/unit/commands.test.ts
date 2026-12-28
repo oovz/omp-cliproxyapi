@@ -26,6 +26,8 @@ test("an unknown command is not repeated, because it can be a pasted key", async
     [`url ${KEY}`, "/cpa url"],
     [`status ${KEY}`, "/cpa status"],
     [`refresh ${KEY}`, "/cpa refresh"],
+    [`routing ${KEY}`, "/cpa routing [on|off]"],
+    [`routing on ${KEY}`, "/cpa routing [on|off]"],
   ] as const) {
     const [message, ...more] = await run(input);
     expect(message).toContain(usage);

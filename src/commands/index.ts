@@ -3,13 +3,14 @@ import { Refusal } from "../refusal.ts";
 import { statusLines } from "../status/index.ts";
 import { commandText } from "../text/command.ts";
 import { refresh } from "./refresh.ts";
+import { routing } from "./routing.ts";
 import { say } from "./say.ts";
 import { status } from "./status.ts";
 import type { Subcommand } from "./subcommand.ts";
 import { url } from "./url.ts";
 
 /** In the order in which `/cpa` lists them. */
-const SUBCOMMANDS: readonly Subcommand[] = [status, refresh, url];
+const SUBCOMMANDS: readonly Subcommand[] = [status, refresh, routing, url];
 
 export function registerCommands(pi: ExtensionAPI): void {
   pi.registerCommand("cpa", {

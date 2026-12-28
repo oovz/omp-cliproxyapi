@@ -9,5 +9,9 @@ export const commandText = {
   usage: (usage: string) => `Usage: ${usage}`,
   status: { usage: "/cpa status", summary: "Show the connection, the model list and the current model" },
   refresh: { usage: "/cpa refresh", summary: "Get the model list again" },
+  routing: {
+    usage: "/cpa routing [on|off]",
+    summary: "Show or change whether the owner of a model decides its protocol",
+  },
   url: { usage: "/cpa url", summary: "Show the address and whether it is connected" },
 };

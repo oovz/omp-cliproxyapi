@@ -6,6 +6,7 @@ import { streamSimple } from "@oh-my-pi/pi-ai/stream";
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
 import { modelRow } from "../../src/catalog/models.ts";
 import { discoverModels } from "../../src/catalog/refresh.ts";
+import { switchRouting } from "../../src/catalog/routing.ts";
 import { beginConnecting, connect } from "../../src/connection/connect.ts";
 import { PLACEHOLDER_BASE_URL, PROVIDER_ID } from "../../src/identity.ts";
 import { createBinding } from "../../src/profile/binding.ts";
@@ -26,8 +27,8 @@ import {
   useSession,
 } from "./support.ts";
 
-// Where the key goes in everything the extension sends: the check of a sign-in, a refresh of the model list
-// and a message of every protocol. Messages run through OMP's own dispatch and adapter.
+// Where the key goes in everything the extension sends: the check of a sign-in, a refresh of the model list, a
+// change of routing and a message of every protocol. Messages run through OMP's own dispatch and adapter.
 
 const MODEL = "team/coder";
 const CHAT_MODEL = "team/writer";
@@ -127,6 +128,26 @@ const byOwner = (operation: Operation): Operation => ({
   settings: { routeByModelFamily: true },
 });
 
+/** Where OMP keeps the key, and what makes it refresh. */
+const hostWith = (key: string) => ({
+  modelRegistry: {
+    authStorage: { keys: { peek: async () => key } },
+    refreshDiscoverableProviders: () => discoverModels(key),
+    getProviderModels: () => [],
+    getProviderDiscoveryState: () => ({ status: "ok" }),
+  } as never,
+});
+
+const routingOff: Operation = {
+  paths: refresh.paths,
+  settings: { routeByModelFamily: true },
+  run: (key = KEY) => switchRouting(hostWith(key), "default"),
+};
+const routingOn: Operation = {
+  paths: byOwner(refresh).paths,
+  run: (key = KEY) => switchRouting(hostWith(key), "family"),
+};
+
 const messageTo = (id: string, protocol: Protocol, path: string): Operation => ({
   paths: [path],
   async run(key) {
@@ -145,6 +166,7 @@ const MESSAGES = {
   "a Chat message": messageTo(CHAT_MODEL, chat, "/v1/chat/completions"),
 };
 const REFRESHES = { "a refresh": refresh, "a refresh with routing by owner": byOwner(refresh) };
+const SWITCHES = { "turning routing on": routingOn, "turning routing off": routingOff };
 const SIGN_INS = { "a sign-in": signIn, "a sign-in with routing by owner": byOwner(signIn) };
 
 const failure = (work: Promise<unknown>): Promise<Error> =>
@@ -167,7 +189,7 @@ const DESTINATIONS: [string, () => Receiver, string][] = [
   ["another path below the address", () => service, "/team/moved"],
 ];
 
-for (const [name, operation] of Object.entries({ ...SIGN_INS, ...REFRESHES, ...MESSAGES })) {
+for (const [name, operation] of Object.entries({ ...SIGN_INS, ...REFRESHES, ...SWITCHES, ...MESSAGES })) {
   test.each(DESTINATIONS)(`${name} does not follow a redirect to %s`, async (_name, destination, path) => {
     settings(operation.settings ?? {});
     for (const status of [301, 302, 303, 307, 308]) {
@@ -272,6 +294,34 @@ const CHANGES: [string, () => void, string][] = [
   ["by removing the settings", removeSettings, "not confirmed"],
   ["by damaging the settings", () => profile.write(CONFIG, "{"), "damaged"],
 ];
+
+for (const [name, operation] of Object.entries(SWITCHES)) {
+  test.each(UNUSABLE)(`with %s, ${name} sends nothing`, async (_name, prepare, key = KEY) => {
+    settings(operation.settings ?? {});
+    // Damaged settings are an error. Otherwise only the setting is saved, for the next sign-in.
+    prepare();
+    const told = await operation.run(key).then(String, (error) => error.message);
+    expect(told).toMatch(/^false$|settings file is damaged/);
+    expect([...service.arrivals, ...other.arrivals]).toEqual([]);
+    for (const secret of [KEY, OTHER_KEY]) expect(told).not.toContain(secret);
+  });
+
+  test.each(CHANGES)(`a connection changed %s during ${name} stays as it is`, async (_name, change) => {
+    settings(operation.settings ?? {});
+    let changed: string | undefined;
+    answer = (request, response) => {
+      if (changed === undefined) {
+        change();
+        changed = profile.read(CONFIG) ?? "";
+      }
+      succeed(request, response);
+    };
+    await failure(operation.run(KEY));
+    expect(profile.read(CONFIG) ?? "").toBe(changed ?? "never asked");
+    expect(arrived(service)).toEqual(expected(operation));
+    expect(other.arrivals).toEqual([]);
+  });
+}
 
 for (const [name, operation] of Object.entries(MESSAGES)) {
   test(`control: ${name} whose first request is rejected sends a second one`, async () => {
