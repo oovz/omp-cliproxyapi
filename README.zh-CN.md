@@ -8,6 +8,8 @@
 
 模型的上下文窗口、输出上限和输入类型来自 CLIProxyAPI 公布的信息，没有对照上游服务验证。如果 CLIProxyAPI 没有公布，扩展会按 128,000 token 的上下文窗口和仅支持文本处理，请求中也不写输出上限。
 
+Anthropic Messages 是例外，因为该协议要求每个请求都写明输出上限。如果 CLIProxyAPI 没有公布，上限按 16,384 token 处理，思考内容也计算在内。如果回复被截断，请按下文为该模型设置更大的 `maxTokens`。
+
 `/cpa status` 显示 OMP 对当前模型实际采用的值。如果与 CLIProxyAPI 公布的不同，也会一并列出公布的值。
 
 > [!IMPORTANT]
