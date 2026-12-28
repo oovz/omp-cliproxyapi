@@ -193,6 +193,15 @@ export class OmpProfile implements AsyncDisposable {
     await writeFile(path, content);
   }
 
+  /** Delete OMP's cached model lists, so that the next start asks every provider again. */
+  async forgetModels(): Promise<void> {
+    for (const suffix of ["", "-wal", "-shm"]) {
+      // OMP's background service keeps the file open for a moment after the last session.
+      const path = join(this.agentDir, `models.db${suffix}`);
+      await rm(path, { force: true, maxRetries: 50, retryDelay: 100 });
+    }
+  }
+
   /** Paths, relative to the profile, of all files that contain `text`. Shows where a key ended up. */
   async filesContaining(text: string): Promise<string[]> {
     const found: string[] = [];

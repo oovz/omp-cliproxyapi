@@ -1,0 +1,77 @@
+import type { ProviderModelConfig } from "@oh-my-pi/pi-coding-agent";
+import { chat } from "../protocols/chat.ts";
+import { gemini } from "../protocols/gemini.ts";
+import { messages } from "../protocols/messages.ts";
+import type { Protocol } from "../protocols/protocol.ts";
+import { responses } from "../protocols/responses.ts";
+import { readFlags } from "./flags.ts";
+import type { CatalogModel, Catalogs } from "./request.ts";
+import type { SnapshotRows } from "./snapshot.ts";
+
+export const PROTOCOLS: readonly Protocol[] = [responses, chat, messages, gemini];
+
+/** A model as OMP takes it from discovery. OMP reads `supportsTools`, but its public type lacks the field. */
+export type ModelRow = ProviderModelConfig & { supportsTools: boolean };
+
+const DEFAULT_CONTEXT_WINDOW = 128_000;
+/** Stands in for an unknown output limit. Requests leave it out wherever the protocol allows that. */
+export const UNKNOWN_MAX_TOKENS = 16_384;
+
+/** Models to show, and what to remember about them for sending. */
+export function describeCatalogs({ enhanced }: Catalogs): { models: ModelRow[]; rows: SnapshotRows } {
+  const models: ModelRow[] = [];
+  const rows: SnapshotRows = {};
+  for (const model of enhanced) {
+    const { slug, visibility } = model;
+    if (visibility !== "list" || typeof slug !== "string" || !slug) continue;
+    models.push(modelRow(slug, model, responses));
+    rows[slug] = { api: responses.api, ...readFlags(model) };
+  }
+  return { models, rows };
+}
+
+/** Translate one catalog row for OMP. Limits and levels are what CLIProxyAPI announces, not tested facts. */
+export function modelRow(id: string, model: CatalogModel, protocol: Protocol): ModelRow {
+  const contextWindow = positiveInteger(model.context_window) ?? DEFAULT_CONTEXT_WINDOW;
+  const maxContextWindow = positiveInteger(model.max_context_window) ?? 0;
+  const maxTokens = positiveInteger(model.max_tokens);
+  const modalities = Array.isArray(model.input_modalities) ? model.input_modalities : [];
+  const input = (["text", "image"] as const).filter((kind) => modalities.includes(kind));
+  const thinking = thinkingLevels(model, protocol);
+  return {
+    id,
+    name: typeof model.display_name === "string" && model.display_name ? model.display_name : id,
+    api: protocol.api,
+    input: input.length > 0 ? input : ["text"],
+    contextWindow,
+    ...(maxContextWindow > contextWindow ? { maxContextWindow } : {}),
+    maxTokens: maxTokens ?? UNKNOWN_MAX_TOKENS,
+    // Always explicit, because OMP otherwise takes the value of a known model with the same name.
+    omitMaxOutputTokens: maxTokens === undefined && !protocol.requiresMaxTokens,
+    // Always explicit, because OMP otherwise sends requests of its own to find out.
+    reasoning: thinking !== undefined,
+    ...(thinking ? { thinking } : {}),
+    compat: protocol.compat(model, thinking !== undefined),
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    // OMP removes all tools from aliases that share a name with certain search models.
+    supportsTools: true,
+  };
+}
+
+function thinkingLevels(model: CatalogModel, { thinking }: Protocol): ProviderModelConfig["thinking"] {
+  const { levels, ...control } = thinking;
+  const announced = Array.isArray(model.supported_reasoning_levels) ? model.supported_reasoning_levels : [];
+  const offered = new Set(announced.map((level) => level?.effort));
+  const efforts = levels.filter((level) => offered.has(level));
+  if (efforts.length === 0) return undefined;
+  const defaultLevel = efforts.find((level) => level === model.default_reasoning_level);
+  // OMP types levels as an enum whose values are these strings.
+  return {
+    ...control,
+    efforts,
+    ...(defaultLevel ? { defaultLevel } : {}),
+  } as ProviderModelConfig["thinking"];
+}
+
+const positiveInteger = (value: unknown) =>
+  Number.isSafeInteger(value) && (value as number) > 0 ? (value as number) : undefined;
