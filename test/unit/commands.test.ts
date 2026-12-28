@@ -20,9 +20,15 @@ async function run(input: string) {
 }
 
 test("an unknown command is not repeated, because it can be a pasted key", async () => {
-  for (const input of [KEY, `${KEY} url`, `url ${KEY}`]) {
+  for (const [input, usage] of [
+    [KEY, "/cpa url"],
+    [`${KEY} url`, "/cpa refresh"],
+    [`url ${KEY}`, "/cpa url"],
+    [`status ${KEY}`, "/cpa status"],
+    [`refresh ${KEY}`, "/cpa refresh"],
+  ] as const) {
     const [message, ...more] = await run(input);
-    expect(message).toContain("/cpa url");
+    expect(message).toContain(usage);
     expect(message).not.toContain(KEY);
     expect(more).toEqual([]);
   }

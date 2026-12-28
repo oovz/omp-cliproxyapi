@@ -1,4 +1,6 @@
 export const hostText = {
+  untested: (current: string, tested: string) =>
+    `OMP ${current} is untested with this version of omp-cliproxyapi. The latest tested version is ${tested}.`,
   unavailableCommand: "Show why CLIProxyAPI is unavailable",
   tooOld: (current: string, minimum: string) =>
     `CLIProxyAPI needs OMP ${minimum} or later. This is OMP ${current}. Run "omp update", then restart OMP.`,

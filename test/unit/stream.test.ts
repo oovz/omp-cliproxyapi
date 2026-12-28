@@ -8,6 +8,7 @@ import type { Api, AssistantMessageEvent, Context, Model, SimpleStreamOptions } 
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
 import { setRuntimeProviderRule } from "@oh-my-pi/pi-catalog/compat/cascade";
 import { modelRow } from "../../src/catalog/models.ts";
+import { discoverModels } from "../../src/catalog/refresh.ts";
 import type { SnapshotRow } from "../../src/catalog/snapshot.ts";
 import { PLACEHOLDER_BASE_URL, PROVIDER_ID } from "../../src/identity.ts";
 import { createBinding } from "../../src/profile/binding.ts";
@@ -193,6 +194,16 @@ test("for merged models, the one picked by the level is checked and sent", async
   const { error } = await send(pair, { reasoning: "high" as never });
   expect(error?.message).toContain("does not contain this model");
   expect(sent).toHaveLength(3);
+});
+
+test("after CLIProxyAPI rejected the key, the user is sent to the key and not to another refresh", async () => {
+  await using cpa = serve(() => Response.json({ error: "Invalid API key" }, { status: 401 }));
+  connect(cpa.url);
+  await expect(discoverModels(KEY)).rejects.toThrow("rejected this API key");
+  const { error } = await send(model(MODEL));
+  expect(error?.message).toContain("Run /cpa key");
+  expect(error?.message).not.toContain("/cpa refresh");
+  expect(cpa.requests).toHaveLength(1);
 });
 
 const REFRESH = "Run /cpa refresh";

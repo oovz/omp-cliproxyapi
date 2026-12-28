@@ -6,7 +6,13 @@ import { registerProvider } from "./provider/index.ts";
 import { trackSession } from "./sessions.ts";
 import { registerUnavailable } from "./unavailable.ts";
 
-export const requiredMethods = ["on", "registerCommand", "registerProvider"] as const;
+export const requiredMethods = [
+  "on",
+  "registerCommand",
+  "registerProvider",
+  "setModel",
+  "getThinkingLevel",
+] as const;
 
 export function register(pi: ExtensionAPI): void {
   const conflict = providerConflict();

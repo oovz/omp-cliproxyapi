@@ -63,6 +63,31 @@ export function activeLogins(omp: OmpProfile): Record<string, unknown>[] {
   }
 }
 
+/**
+ * Make the lists that OMP keeps older. After two hours OMP refreshes them by itself at the next start, after
+ * five minutes when the user opens the list of models.
+ */
+export function ageModels(omp: OmpProfile, minutes = 180) {
+  const db = new Database(join(omp.agentDir, "models.db"));
+  try {
+    db.run("PRAGMA busy_timeout = 5000");
+    const old = Date.now() - minutes * 60_000;
+    db.run("UPDATE model_cache SET updated_at = ?", [old]);
+    db.run("UPDATE model_cache_freshness SET updated_at = ?, payload_updated_at = ?", [old, old]);
+  } finally {
+    db.close();
+  }
+}
+
+/** Wait until the proxy has seen this many requests. */
+export async function requested(bench: Bench, count: number) {
+  const deadline = Date.now() + 10_000;
+  while (bench.proxy.requests.length < count) {
+    if (Date.now() > deadline) throw new Error(`Only ${bench.proxy.requests.length} requests arrived`);
+    await Bun.sleep(20);
+  }
+}
+
 /** What the user was told while OMP wrote these frames. */
 export const notices = (frames: RpcFrame[]): string[] =>
   frames.filter(({ method }) => method === "notify").map(({ message }) => String(message));

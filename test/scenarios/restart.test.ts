@@ -1,12 +1,11 @@
-import { Database } from "bun:sqlite";
 import { expect } from "bun:test";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { type Bench, startBench } from "../bench/index.ts";
+import { startBench } from "../bench/index.ts";
 import { ENHANCED_CATALOG } from "../bench/proxy.ts";
 import type { OmpProfile, TuiSession } from "../drivers/index.ts";
 import { scenario } from "../runner/scenario.ts";
-import { CONFIG, SNAPSHOT, signIn } from "./support.ts";
+import { ageModels, CONFIG, requested, SNAPSHOT, signIn } from "./support.ts";
 
 const MODEL = ["--model", "cliproxyapi/acme/coder"];
 /** Time for anything OMP or the extension might still send after a start. */
@@ -46,19 +45,6 @@ scenario("C3", "sign in with /login, restart, talk", async (s) => {
   expect(bench.proxy.requests).toMatchObject([{ ...POST, client: { status: 200 } }]);
   expect(tui.everShown("API key for")).toBe(false);
 });
-
-/** Make the list that OMP keeps so old that OMP refreshes it by itself. */
-function ageModels(omp: OmpProfile) {
-  const db = new Database(join(omp.agentDir, "models.db"));
-  try {
-    db.run("PRAGMA busy_timeout = 5000");
-    const old = Date.now() - 3 * 3_600_000;
-    db.run("UPDATE model_cache SET updated_at = ?", [old]);
-    db.run("UPDATE model_cache_freshness SET updated_at = ?, payload_updated_at = ?", [old, old]);
-  } finally {
-    db.close();
-  }
-}
 
 const saved = async (omp: OmpProfile, name: string) => JSON.parse((await omp.readAgentFile(name)) ?? "null");
 
@@ -120,14 +106,6 @@ for (const [state, spoil] of UNUSABLE) {
     await converse(tui);
     expect(bench.proxy.requests).toMatchObject([GET, POST]);
   });
-}
-
-async function requested(bench: Bench, count: number) {
-  const deadline = Date.now() + 10_000;
-  while (bench.proxy.requests.length < count) {
-    if (Date.now() > deadline) throw new Error(`Only ${bench.proxy.requests.length} requests arrived`);
-    await Bun.sleep(20);
-  }
 }
 
 scenario("C3", "a start without any saved list asks once, whoever asks", async (s) => {

@@ -4,7 +4,10 @@ import { createBinding } from "../../src/profile/binding.ts";
 import { cacheStatus } from "../../src/status/cache.ts";
 import { connectionStatus } from "../../src/status/connection.ts";
 import { grammarToolsStatus } from "../../src/status/grammar-tools.ts";
+import { describeHost } from "../../src/status/host.ts";
 import { instructionsStatus } from "../../src/status/instructions.ts";
+import { protocolStatus } from "../../src/status/protocol.ts";
+import { routingStatus } from "../../src/status/routing.ts";
 import { CONFIG, KEY, OTHER_KEY, SNAPSHOT, useEmptyProfile } from "./support.ts";
 
 // How a real session looks is covered by the scenarios. These are the states that need no session.
@@ -25,6 +28,7 @@ test.each([
   const reason = "does not apply, because the current model is not from CLIProxyAPI";
   expect(await instructionsStatus(ctx)).toEqual([`Developer instructions: ${reason}`]);
   expect(await cacheStatus(ctx)).toEqual([`Prompt cache: ${reason}`]);
+  expect(await protocolStatus(ctx)).toEqual([`Protocol of the current model: ${reason}`]);
   expect(await grammarToolsStatus(ctx)).toEqual([`Native grammar tools: ${reason}`]);
 });
 
@@ -92,4 +96,39 @@ test("a variable with the name of the saved key is named as the reason, because 
   expect((await connectionStatus(ctx))[0]).toContain("not confirmed for this address");
   process.env[KEY] = OTHER_KEY;
   expect((await connectionStatus(ctx))[0]).toContain("Rename the variable");
+});
+
+test("only an OMP that is newer than the tested one is called untested", () => {
+  expect(describeHost("19.8.14")).toEqual([]);
+  for (const version of ["19.8.15", "19.10.0", "20.0.0"]) {
+    expect(describeHost(version)).toEqual([expect.stringContaining(`OMP ${version} is untested`)]);
+  }
+});
+
+test("routing by owner is shown as saved, and as unknown while the settings are damaged", async () => {
+  const state = async (settings: unknown) => {
+    profile.write(CONFIG, settings);
+    return (await routingStatus(context()))[0];
+  };
+  expect(await state({})).toBe("Routing by model owner: off");
+  expect(await state({ routeByModelFamily: true })).toBe("Routing by model owner: on");
+  expect(await state("{")).toStartWith("Routing by model owner: unknown");
+});
+
+const PAIR = { thinking: { effortRouting: { off: "pair", low: "pair-thinking" } } };
+
+test.each<[string, string, object?]>([
+  ["OpenAI Responses, the default", "native"],
+  ["OpenAI Chat Completions, because of the model owner (moonshot)", "chat", { api: "openai-completions" }],
+  ["OpenAI Responses, the default", "shown", PAIR],
+  ["none, because the model list no longer contains the model", "removed"],
+  ["none, because the model list no longer contains the model", "constructor"],
+  ["unclear, because the model list names another protocol", "chat"],
+])("protocol of the current model: %s (%s, %j)", async (state, id, changes) => {
+  const binding = createBinding("http://127.0.0.1:1", KEY);
+  profile.write(CONFIG, { baseUrl: "http://127.0.0.1:1", binding });
+  const rows = { native: NATIVE, chat: { ...NATIVE, api: "openai-completions" }, "pair-thinking": NATIVE };
+  profile.write(SNAPSHOT, { digest: binding.digest, mode: "family", fetchedAt: "2026-01-01", rows });
+  const [line] = await protocolStatus(own({}, { id, ...changes }));
+  expect(line).toStartWith(`Protocol of the current model: ${state}`);
 });

@@ -3,7 +3,16 @@ import { startBench } from "../bench/index.ts";
 import { scenario } from "../runner/scenario.ts";
 import { CONFIG, SNAPSHOT, signIn } from "./support.ts";
 
-const COMMANDS = ["/cpa", "/cpa url", "/cpa url http://127.0.0.1:1", "/cpa something else"];
+const COMMANDS = [
+  ...[
+    "/cpa",
+    "/cpa status",
+    "/cpa refresh",
+    "/cpa url",
+    "/cpa url http://127.0.0.1:1",
+    "/cpa something else",
+  ],
+];
 const EXPLANATION = "/cpa needs the OMP interface. Nothing was changed.";
 
 for (const connected of [false, true]) {

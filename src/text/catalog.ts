@@ -1,3 +1,9 @@
+const REMAINING = {
+  whole: "The previous model list stays in use.",
+  partial: "Until a refresh succeeds, models can be missing or refused.",
+  none: "There is no model list now, so nothing is sent until a refresh succeeds.",
+};
+
 export const catalogText = {
   keyRejected: () => "CLIProxyAPI rejected this API key. Check the key, then run /login or /cpa key.",
   redirected: (root: string, status: number) =>
@@ -20,5 +26,28 @@ export const catalogText = {
   noOwners: (reason: string) =>
     `Routing by model owner is on, but the list of owners is not available. ${reason} If this keeps happening, run /cpa routing off, then try again. If that fails too because the current service is not available, run /logout first.`,
 
-  superseded: "The connection or its settings changed during the refresh, so the result was discarded.",
+  superseded:
+    "The connection or its settings changed during the refresh, so the result was discarded. Run /cpa refresh again.",
+
+  // Refreshing
+  refreshed: (models: number) =>
+    models === 0
+      ? "The model list is up to date, but CLIProxyAPI offers no models."
+      : `The model list is up to date. ${models === 1 ? "1 model is" : `${models} models are`} available.`,
+  refreshFailed: (reason: string, remaining: "whole" | "partial" | "none") =>
+    `The model list could not be refreshed. ${reason}\n${REMAINING[remaining]}`,
+  notTakenOver:
+    "OMP did not take over the new model list. Run /cpa refresh again. If that does not help, restart OMP, and check that its settings do not disable the provider.",
+
+  // The current model of the session
+  modelGone: (id: string) =>
+    `CLIProxyAPI no longer offers ${id}, so nothing more is sent to it. Choose another model with /model.`,
+  modelChanged: (id: string, { protocol, levels }: { protocol?: string; levels?: [string, string] }) =>
+    [
+      `CLIProxyAPI changed ${id}. The change applies from the next message.`,
+      ...(protocol ? [`Its protocol is now ${protocol}.`] : []),
+      ...(levels ? [`The thinking level changed from ${levels[0]} to ${levels[1]}.`] : []),
+    ].join(" "),
+  notSelected: (reason: string) =>
+    `CLIProxyAPI changed the current model, but OMP could not take over the change. Choose the model again with /model. ${reason}`,
 };

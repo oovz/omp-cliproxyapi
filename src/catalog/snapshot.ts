@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import type { RoutingMode } from "../connection/current.ts";
+import { readConfig } from "../profile/config.ts";
 import { profileFile, replaceFile } from "../profile/files.ts";
+import { Refusal } from "../refusal.ts";
 import { areFlags, type Flags } from "./flags.ts";
 
 /** What must be known to send a request to a model. */
@@ -26,6 +28,17 @@ export function readSnapshot(digest: string): Snapshot | undefined {
     return isSnapshot(value) && value.digest === digest ? value : undefined;
   } catch {
     return undefined;
+  }
+}
+
+/** The snapshot of the connection in the settings. Undefined as well if the settings are damaged. */
+export function currentSnapshot(): Snapshot | undefined {
+  try {
+    const { binding } = readConfig();
+    return binding && readSnapshot(binding.digest);
+  } catch (error) {
+    if (error instanceof Refusal) return undefined;
+    throw error;
   }
 }
 
