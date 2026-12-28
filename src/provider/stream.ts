@@ -8,6 +8,7 @@ import { type Connection, requireConnection } from "../connection/current.ts";
 import { announced } from "../notices.ts";
 import { Refusal } from "../refusal.ts";
 import { requestText } from "../text/request.ts";
+import { observeHandshake } from "./observed-handshake.ts";
 import { requestOptions, withoutKeys } from "./request-options.ts";
 
 /**
@@ -19,7 +20,7 @@ export const stream: NonNullable<ProviderConfig["stream"]> = (model, context, op
   try {
     const connection = requireConnection(options.apiKey);
     const { sending, modelId, row } = requireRoute(connection, model, options);
-    return sending.stream({
+    const reply = sending.stream({
       model: {
         ...model,
         baseUrl: connection.root + sending.basePath,
@@ -30,6 +31,8 @@ export const stream: NonNullable<ProviderConfig["stream"]> = (model, context, op
       modelId,
       row,
     });
+    observeHandshake(reply);
+    return reply;
   } catch (error) {
     throw announced(error);
   }

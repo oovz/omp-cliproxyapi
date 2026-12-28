@@ -1,7 +1,8 @@
 import type { Api, Model, StreamOptions } from "@oh-my-pi/pi-ai/types";
 import { transportFetch } from "@oh-my-pi/pi-ai/utils/transport-fetch";
 import type { Connection } from "../connection/current.ts";
-import { guardedFetch, KEY_HEADERS, sameConnection } from "../http/guarded-fetch.ts";
+import { guardedFetch, KEY_HEADERS, requireUnchanged, sameConnection } from "../http/guarded-fetch.ts";
+import { announced } from "../notices.ts";
 import type { Outgoing } from "../protocols/protocol.ts";
 import { observedFetch } from "./observed-fetch.ts";
 
@@ -16,6 +17,19 @@ export function requestOptions(
     headers: withoutKeys(options.headers),
     // OMP passes a finished fetch with its proxy and certificate settings, which comes back unchanged here.
     fetch: observedFetch(guardedFetch(transportFetch(model, options.fetch), sameConnection(connection))),
+    // A WebSocket does not pass `fetch`. The adapter opens it, or sends on an open one, right after this
+    // callback, which can take any time because extensions of the user run in it. So the connection is
+    // checked again here. The address needs no check of its own: it was built from the connection, and the
+    // handshake follows no redirect.
+    async onPayload(...payload) {
+      const replacement = await options.onPayload?.(...payload);
+      try {
+        requireUnchanged(connection, options.apiKey);
+      } catch (error) {
+        throw announced(error);
+      }
+      return replacement;
+    },
     // OMP's adapters repeat a request after a broken stream or an empty reply. It may already have been
     // charged or have had an effect, so repeating is left to OMP's session, where the user controls it.
     // Throwing from `fetch` is no way to prevent it: that hides the original error and leads to more attempts.

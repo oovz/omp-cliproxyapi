@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { setProviderHooks } from "@oh-my-pi/pi-ai/provider-hooks";
 import { streamSimple } from "@oh-my-pi/pi-ai/stream";
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import { setRuntimeProviderRule } from "@oh-my-pi/pi-catalog/compat/cascade";
 import { modelRow } from "../../src/catalog/models.ts";
 import { discoverModels } from "../../src/catalog/refresh.ts";
 import { switchRouting } from "../../src/catalog/routing.ts";
@@ -16,7 +17,7 @@ import { chat } from "../../src/protocols/chat.ts";
 import type { Protocol } from "../../src/protocols/protocol.ts";
 import { responses } from "../../src/protocols/responses.ts";
 import { stream } from "../../src/provider/stream.ts";
-import { type Receiver, startReceiver } from "./receiver.ts";
+import { type Arrival, Handshake, type Receiver, startReceiver } from "./receiver.ts";
 import {
   CONFIG,
   fakeStorage,
@@ -33,6 +34,7 @@ import {
 
 const MODEL = "team/coder";
 const CHAT_MODEL = "team/writer";
+const SOCKET_MODEL = "team/socket";
 const EFFORTS = { supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }] };
 const LIST = JSON.stringify({ models: [{ slug: MODEL, visibility: "list", ...EFFORTS }] });
 const OWNERS = JSON.stringify({ data: [{ id: MODEL, owned_by: "openai" }] });
@@ -42,7 +44,7 @@ const CHAT_REPLY = [
 ]
   .map((chunk) => `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", ...chunk })}\n\n`)
   .join("");
-const REPLY = [
+const REPLY_EVENTS = [
   {
     type: "response.completed",
     response: {
@@ -56,12 +58,14 @@ const REPLY = [
       ],
     },
   },
-]
-  .map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
-  .join("");
+];
+const REPLY = REPLY_EVENTS.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(
+  "",
+);
 
 /** What a real service would answer, so that a request in the wrong place succeeds instead of failing. */
-function succeed({ method, url = "" }: IncomingMessage, response: ServerResponse) {
+function succeed({ method, url = "" }: IncomingMessage, response: ServerResponse | Handshake) {
+  if (response instanceof Handshake) return response.accept(() => REPLY_EVENTS);
   const message = method === "POST";
   response.writeHead(200, { "content-type": message ? "text/event-stream" : "application/json" });
   if (message) response.end(url.endsWith("/chat/completions") ? CHAT_REPLY : REPLY);
@@ -84,11 +88,15 @@ afterAll(async () => {
 });
 beforeEach(() => {
   setProviderHooks(PROVIDER_ID, { stream });
+  setRuntimeProviderRule(PROVIDER_ID, { "supports-websockets": true });
   answer = succeed;
   for (const { arrivals } of [service, other]) arrivals.length = 0;
   save(`${service.url}/team`, KEY);
 });
-afterEach(() => setProviderHooks(PROVIDER_ID, undefined));
+afterEach(() => {
+  setProviderHooks(PROVIDER_ID, undefined);
+  setRuntimeProviderRule(PROVIDER_ID, undefined);
+});
 
 /** What a completed sign-in leaves in the profile. */
 function save(baseUrl: string, key: string) {
@@ -100,6 +108,7 @@ function save(baseUrl: string, key: string) {
     rows: {
       [MODEL]: { api: "openai-responses", ...flags },
       [CHAT_MODEL]: { api: "openai-completions", ...flags },
+      [SOCKET_MODEL]: { api: "openai-responses", ...flags, websockets: true },
     },
   });
 }
@@ -109,6 +118,8 @@ interface Operation {
   paths: string[];
   /** Settings that it needs. */
   settings?: object;
+  /** It starts with the handshake of a WebSocket. */
+  upgrade?: true;
   /** Rejects with what the user is told if it fails. */
   run(key?: string): Promise<unknown>;
 }
@@ -180,13 +191,15 @@ const routingOn: Operation = {
   run: (key = KEY) => switchRouting(hostWith(key), "family"),
 };
 
-const messageTo = (id: string, protocol: Protocol, path: string): Operation => ({
-  paths: [path],
+const messageTo = (id: string, protocol: Protocol, path: string, upgrade?: true): Operation => ({
+  ...{ paths: [path], upgrade },
   async run(key) {
     const row = modelRow(id, EFFORTS, protocol);
     const model = buildModel({ ...row, provider: PROVIDER_ID, baseUrl: PLACEHOLDER_BASE_URL } as never);
     const context = { messages: [{ role: "user" as const, content: "Hello", timestamp: 0 }] };
-    const options = { apiKey: key, reasoning: "high" as never };
+    // What OMP passes for a conversation while its setting for WebSockets is on.
+    const socket = upgrade && { preferWebsockets: true, providerSessionState: new Map(), sessionId: "s" };
+    const options = { apiKey: key, reasoning: "high" as never, ...socket };
     const reply = await streamSimple(model, context, options).result();
     if (reply.stopReason !== "stop") throw new Error(reply.errorMessage);
   },
@@ -196,6 +209,7 @@ const message = messageTo(MODEL, responses, "/v1/responses");
 const MESSAGES = {
   "a message": message,
   "a Chat message": messageTo(CHAT_MODEL, chat, "/v1/chat/completions"),
+  "a message over a WebSocket": messageTo(SOCKET_MODEL, responses, "/v1/responses", true),
 };
 const REFRESHES = { "a refresh": refresh, "a refresh with routing by owner": byOwner(refresh) };
 const SWITCHES = { "turning routing on": routingOn, "turning routing off": routingOff };
@@ -216,10 +230,11 @@ const failure = (work: Promise<unknown>): Promise<Error> =>
     (error) => error,
   );
 
-const withKey = (path: string, key = KEY) => ({ path, keys: { authorization: `Bearer ${key}` } });
+const withKey = (path: string): Arrival => ({ path, keys: { authorization: `Bearer ${KEY}` } });
 /** Requests of one operation can arrive in any order. */
 const arrived = ({ arrivals }: Receiver) => arrivals.toSorted((a, b) => (a.path < b.path ? -1 : 1));
-const expected = ({ paths }: Operation) => paths.map((path) => withKey(`/team${path}`));
+const expected = ({ paths, upgrade }: Operation) =>
+  paths.map((path) => ({ ...withKey(`/team${path}`), ...(upgrade && { upgrade }) }));
 const settings = (change: object) => profile.write(CONFIG, { ...profile.json(CONFIG), ...change });
 
 const DESTINATIONS: [string, () => Receiver, string][] = [
@@ -310,14 +325,18 @@ const REJECTION = JSON.stringify({
   error: { message: 'level "high" not supported, valid levels: low', type: "invalid_request_error" },
 });
 
-/** `meanwhile` runs between the first request of a message and the answer that asks for a second one. */
+/**
+ * `meanwhile` runs between the first request of a message and the answer that asks for a second one. After a
+ * handshake that is the same message without a WebSocket.
+ */
 function rejectOnce(meanwhile: () => void) {
   let rejected = false;
   answer = (request, response) => {
     if (rejected) return succeed(request, response);
     rejected = true;
     meanwhile();
-    response.writeHead(400, { "content-type": "application/json" }).end(REJECTION);
+    if (response instanceof Handshake) response.writeHead(405).end();
+    else response.writeHead(400, { "content-type": "application/json" }).end(REJECTION);
   };
 }
 
@@ -372,7 +391,10 @@ for (const [name, operation] of Object.entries(MESSAGES)) {
   test(`control: ${name} whose first request is rejected sends a second one`, async () => {
     rejectOnce(() => {});
     await operation.run(KEY);
-    expect(service.arrivals).toEqual([...expected(operation), ...expected(operation)]);
+    expect(service.arrivals).toEqual([
+      ...expected(operation),
+      ...expected({ ...operation, upgrade: undefined }),
+    ]);
   });
 
   test.each(CHANGES)(
