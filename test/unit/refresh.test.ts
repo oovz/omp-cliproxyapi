@@ -328,6 +328,32 @@ test("a model that is gone is reported once, and again only after it came back",
   expect(session.selected).toEqual([]);
 });
 
+test.each([
+  ["a new list", { a: {}, b: {} }, ["a", "b"]],
+  ["an empty list", {}, []],
+])("%s is not lost to an older one that OMP read before and shows later", async (_name, models, expected) => {
+  const { cpa, modelRegistry, model, offered } = await connected();
+  const session = openSession(modelRegistry, { model: model("a") });
+  await session.emit("session_start");
+  const slow = Promise.withResolvers<never[]>();
+  const other = { baseUrl: "http://127.0.0.1:1/v1", api: "openai-responses", apiKey: "other-key" } as const;
+  modelRegistry.registerProvider("slow", { ...other, fetchDynamicModels: () => slow.promise }, "test");
+  const seen: string[][] = [];
+  modelRegistry.onCatalogLanded(() => seen.push(offered()));
+  // Reads the list of CLIProxyAPI from the cache and waits for the other provider, as after the start.
+  const older = modelRegistry.refreshRuntimeProviders("online-if-uncached");
+  await Bun.sleep(100);
+  cpa.answer = () => list(models);
+  await refreshModels({ modelRegistry });
+  slow.resolve([]);
+  await older;
+  await Bun.sleep(100);
+  // The older list did replace the new one.
+  expect(seen.slice(-3)).toEqual([expected, ["a"], expected]);
+  expect(offered()).toEqual(expected);
+  expect(cpa.requests).toBe(1);
+});
+
 test("after signing out no model is reported as gone, although OMP's list is empty", async () => {
   const { modelRegistry, model, refreshByOmp, offered } = await connected();
   const session = openSession(modelRegistry, { model: model("a") });

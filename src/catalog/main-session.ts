@@ -1,13 +1,14 @@
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { type Connection, requireConnection } from "../connection/current.ts";
+import { type Connection, requireConnection, routingMode } from "../connection/current.ts";
 import { PROVIDER_ID } from "../identity.ts";
 import { notify } from "../notices.ts";
 import { processState } from "../process-state.ts";
+import { readConfig } from "../profile/config.ts";
 import { explain, Refusal } from "../refusal.ts";
 import { catalogText } from "../text/catalog.ts";
 import { CurrentModel } from "./current-model.ts";
 import { hostListMatches } from "./host-list.ts";
-import { lastFailure, quietly, type RefreshResult } from "./refresh.ts";
+import { lastFailure, quietly, type RefreshResult, repeatPublished } from "./refresh.ts";
 import { currentSnapshot, readSnapshot } from "./snapshot.ts";
 
 type ModelRegistry = ExtensionContext["modelRegistry"];
@@ -29,7 +30,10 @@ export function watchModels(pi: ExtensionAPI): void {
     if (ctx.agent.kind !== "main") return;
     stop();
     const model = new CurrentModel(pi, ctx);
-    const unsubscribe = ctx.modelRegistry.onCatalogLanded(() => void model.update());
+    const repair = repairList(ctx.modelRegistry);
+    const unsubscribe = ctx.modelRegistry.onCatalogLanded(async () => {
+      if (!(await repair())) await model.update();
+    });
     currentModels.add(model);
     current = model;
     // The registry outlives the session, for example when an editor opens several sessions in one process.
@@ -73,9 +77,11 @@ export async function refreshModels({
   await savedConnection(modelRegistry);
   try {
     await quietly(() => modelRegistry.refreshDiscoverableProviders([PROVIDER_ID], "online"));
+    // At once, because other refreshes of OMP change the same state.
+    const models = landedModels(modelRegistry);
     // OMP announces the list too, but does not wait for what follows from it.
     await Promise.all([...currentModels].map((model) => model.update()));
-    return { models: landedModels(modelRegistry, await savedConnection(modelRegistry)) };
+    return { models };
   } catch (error) {
     return { error };
   }
@@ -94,14 +100,36 @@ async function savedConnection({ authStorage }: ModelRegistry): Promise<Connecti
  * The number of models after a refresh. Throws a Refusal unless it really succeeded. That a refresh has ended,
  * and even that a list has landed, says nothing: after a failure OMP lands the previous list once more.
  */
-function landedModels(modelRegistry: ModelRegistry, { digest, mode }: Connection): number {
+function landedModels(modelRegistry: ModelRegistry): number {
   const { status, error } = modelRegistry.getProviderDiscoveryState(PROVIDER_ID) ?? {};
   if (status !== "ok" && status !== "empty") throw new Refusal(error ?? catalogText.notTakenOver);
-  const snapshot = readSnapshot(digest);
+  const snapshot = currentSnapshot();
   // The settings changed on the way, and OMP got the list that fitted them before.
-  if (snapshot?.mode !== mode) throw new Refusal(catalogText.superseded);
+  if (!snapshot || snapshot.mode !== routingMode(readConfig())) throw new Refusal(catalogText.superseded);
   if (!hostListMatches(modelRegistry, snapshot.rows)) throw new Refusal(catalogText.notTakenOver);
   return Object.keys(snapshot.rows).length;
+}
+
+/**
+ * After its start OMP reads all lists from its cache, but shows them only when the slowest provider has
+ * answered. If a refresh ends in between, the old list replaces the new one and stays. So OMP is then given
+ * the new one again. The result tells whether that was done, and OMP has announced a list again.
+ */
+function repairList(modelRegistry: ModelRegistry): () => Promise<boolean> {
+  /** Time of the snapshot that this was tried for, so that it does not go on forever if it does not help. */
+  let tried: string | undefined;
+  return async () => {
+    const snapshot = currentSnapshot();
+    if (!snapshot || hostListMatches(modelRegistry, snapshot.rows)) {
+      tried = undefined;
+      return false;
+    }
+    if (tried === snapshot.fetchedAt) return false;
+    tried = snapshot.fetchedAt;
+    // After /logout the list of OMP is empty on purpose.
+    if (!(await modelRegistry.authStorage.keys.peek(PROVIDER_ID))) return false;
+    return repeatPublished(() => modelRegistry.refreshDiscoverableProviders([PROVIDER_ID], "online"));
+  };
 }
 
 /** What is left to work with after a failed refresh. */

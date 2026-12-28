@@ -30,6 +30,15 @@ async function offered(rpc: RpcSession): Promise<string[]> {
   return models.flatMap(({ provider, id }) => (provider === "cliproxyapi" ? [id] : [])).sort();
 }
 
+/**
+ * Right after its start OMP can show the list from its cache once more, later than the refresh. The extension
+ * then puts the new one back.
+ */
+async function eventuallyOffered(rpc: RpcSession, ids: string[]) {
+  await Bun.sleep(SETTLE_MS);
+  expect(await offered(rpc)).toEqual(ids);
+}
+
 interface Row {
   slug: string;
   visibility: string;
@@ -83,7 +92,7 @@ scenario("D1", "only visible models are offered, and new ones appear with /cpa r
     "The model list is up to date. 2 models are available.",
   ]);
   expect(change.fired).toBe(1);
-  expect(await offered(rpc)).toEqual(["acme/coder", "acme/new"]);
+  await eventuallyOffered(rpc, ["acme/coder", "acme/new"]);
   expect(bench.proxy.requests).toMatchObject([GET]);
   await rpc.request({ type: "set_model", provider: "cliproxyapi", modelId: "acme/new" });
   await rpc.request({ type: "set_model", provider: "cliproxyapi", modelId: "acme/coder" });
@@ -102,7 +111,7 @@ for (const [name, change] of [
       expect.stringMatching(/^CLIProxyAPI no longer offers acme\/coder.*\/model\.$/),
       "The model list is up to date, but CLIProxyAPI offers no models.",
     ]);
-    expect(await offered(rpc)).toEqual([]);
+    await eventuallyOffered(rpc, []);
     await expectRefusal(bench, rpc, "does not contain this model");
 
     changed[Symbol.dispose]();
@@ -255,8 +264,8 @@ scenario("D5", "refreshes at the same time are one request", async (s) => {
   expect(results).toHaveLength(2);
   expect(bench.proxy.requests).toMatchObject([GET]);
   const { rows } = JSON.parse((await omp.readAgentFile(SNAPSHOT)) ?? "");
-  expect(await offered(rpc)).toEqual(Object.keys(rows));
   expect(Object.keys(rows)).toHaveLength(1);
+  await eventuallyOffered(rpc, Object.keys(rows));
 });
 
 scenario("D5", "a change that arrives with a refresh by OMP applies to the next message", async (s) => {

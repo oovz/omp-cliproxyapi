@@ -8,7 +8,7 @@ import { explain, Refusal } from "../refusal.ts";
 import { catalogText } from "../text/catalog.ts";
 import { describeCatalogs, type ModelRow } from "./models.ts";
 import { type Catalogs, fetchCatalogs, isKeyRejection } from "./request.ts";
-import { deleteSnapshot, readSnapshot, type Snapshot, writeSnapshot } from "./snapshot.ts";
+import { currentSnapshot, deleteSnapshot, readSnapshot, type Snapshot, writeSnapshot } from "./snapshot.ts";
 
 export type RefreshResult = { models: number } | { error: unknown };
 
@@ -21,6 +21,11 @@ interface Prepared {
   report: RefreshReport;
 }
 
+interface Published {
+  snapshot: Snapshot;
+  models: ModelRow[];
+}
+
 /** OMP refreshes right after a sign-in. Catalogs older than this were left behind by one that it did not finish. */
 const PREPARED_FOR_MS = 30_000;
 
@@ -29,7 +34,9 @@ const state = processState("refresh", () => ({
   running: new Map<string, Promise<ModelRow[]>>(),
   prepared: undefined as Prepared | undefined,
   /** What this process published last. */
-  published: undefined as { snapshot: Snapshot; models: ModelRow[] } | undefined,
+  published: undefined as Published | undefined,
+  /** The answer to the next refresh, in place of a request. */
+  repeated: undefined as Published | undefined,
   /** Why the last refresh of this connection failed. Undefined if it did not. */
   failure: undefined as { digest: string; error: unknown } | undefined,
   /** Running calls of `quietly`. */
@@ -69,6 +76,30 @@ export function lastFailure({ digest }: Pick<Connection, "digest">): unknown {
   return state.failure?.digest === digest ? state.failure.error : undefined;
 }
 
+/**
+ * Give OMP the current list once more, without a request. `refresh` has to make OMP refresh this provider.
+ * Does nothing and returns false if the list was published by another process.
+ */
+export async function repeatPublished(refresh: () => Promise<void>): Promise<boolean> {
+  state.repeated = currentPublished();
+  if (!state.repeated) return false;
+  try {
+    await refresh();
+  } finally {
+    state.repeated = undefined;
+  }
+  return true;
+}
+
+/**
+ * What this process published last, if it still is the list of the current connection. Compared as a whole,
+ * because another process can publish another list with the same time.
+ */
+function currentPublished(): Published | undefined {
+  const { published } = state;
+  return published && Bun.deepEquals(currentSnapshot(), published.snapshot) ? published : undefined;
+}
+
 /** Run something that refreshes and then tells the user itself how that went. */
 export async function quietly(run: () => Promise<void>): Promise<void> {
   state.quiet += 1;
@@ -86,6 +117,9 @@ export async function quietly(run: () => Promise<void>): Promise<void> {
 export async function discoverModels(key: string | undefined): Promise<ModelRow[]> {
   if (!key) return [];
   const connection = requireConnection(key);
+  const { repeated } = state;
+  state.repeated = undefined;
+  if (repeated?.snapshot.digest === connection.digest) return repeated.models;
   const id = refreshId(connection);
   let running = state.running.get(id);
   if (!running) {
@@ -146,12 +180,8 @@ async function publish(connection: Connection, catalogs: Catalogs, { onlyFirst =
   if (current) return keptOther ? undefined : models;
 
   // Another change won. OMP still puts what is returned here into its list, so it must fit the new state.
-  // Compared as a whole, because another process can publish another list with the same time.
-  const { binding } = readConfig();
-  const { published } = state;
-  if (binding && published && Bun.deepEquals(readSnapshot(binding.digest), published.snapshot)) {
-    return published.models;
-  }
+  const published = currentPublished();
+  if (published) return published.models;
   throw new Refusal(catalogText.superseded);
 }
 
