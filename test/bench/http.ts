@@ -1,6 +1,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo, Server, Socket } from "node:net";
 
+/** How long to wait for a fixed port that another test run is using. */
+const PORT_WAIT_MS = 60_000;
+
 /** Milliseconds, or a promise the scenario settles when the wait should end. */
 export type Delay = number | Promise<unknown>;
 
@@ -55,17 +58,33 @@ export interface Listener extends AsyncDisposable {
   port: number;
 }
 
-/** Listens on an ephemeral loopback port. Disposal also drops open and upgraded connections. */
-export async function listen(server: Server): Promise<Listener> {
+/**
+ * Listens on a loopback port, an ephemeral one unless `port` names it.
+ * Disposal also drops open and upgraded connections.
+ */
+export async function listen(server: Server, port = 0): Promise<Listener> {
   const sockets = new Set<Socket>();
   server.on("connection", (socket) => {
     sockets.add(socket);
     socket.once("close", () => sockets.delete(socket));
   });
-  await new Promise<void>((resolve, reject) => {
+  const deadline = Date.now() + PORT_WAIT_MS;
+  while (true) {
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
     server.once("error", reject);
-    server.listen(0, "127.0.0.1", resolve);
-  });
+    server.listen(port, "127.0.0.1", resolve);
+    try {
+      await promise;
+      break;
+    } catch (error) {
+      const busy = port !== 0 && (error as NodeJS.ErrnoException).code === "EADDRINUSE";
+      if (!busy || Date.now() > deadline) throw error;
+      await Bun.sleep(200);
+    } finally {
+      server.off("error", reject);
+      server.off("listening", resolve);
+    }
+  }
   return {
     port: (server.address() as AddressInfo).port,
     async [Symbol.asyncDispose]() {

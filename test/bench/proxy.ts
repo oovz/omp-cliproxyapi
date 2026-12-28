@@ -5,6 +5,7 @@ import {
   request as openRequest,
   type ServerResponse,
 } from "node:http";
+import { createServer as createTlsServer } from "node:https";
 import { connect, type Socket } from "node:net";
 import { cutAfterFlush, type Delay, listen, readAll, sendBody, waitWhileOpen } from "./http.ts";
 import type { Recorder, RequestRecord } from "./record.ts";
@@ -13,6 +14,10 @@ export interface ProxyPort {
   name: string;
   /** Mount prefix, empty or like `/team/v1`. Requests outside it get a 404 and never reach CLIProxyAPI. */
   mount: string;
+  /** A fixed port, for addresses the user does not type. Only one bench at a time can have it. */
+  port?: number;
+  /** Serve HTTPS with this certificate, see `selfSigned`. */
+  tls?: { cert: string; key: string };
 }
 
 /** Matches the catalog that decides which models are visible. */
@@ -284,17 +289,18 @@ export async function startProxy(
   await using started = new AsyncDisposableStack();
   const urls = new Map<string, string>();
   for (const port of ports) {
-    const server = createServer((request, response) => {
+    const answer = (request: IncomingMessage, response: ServerResponse) => {
       handle(port, request, response).catch((error: Error) => {
         // The client disconnecting while it sends is part of a scenario. Anything else is a bench mistake.
         if (response.destroyed) return;
         if (response.headersSent) response.destroy();
         else sendBody(response, 500, {}, `Bench: ${error.message}`);
       });
-    });
+    };
+    const server = port.tls ? createTlsServer(port.tls, answer) : createServer(answer);
     server.on("upgrade", (request, socket, head) => upgrade(port, request, socket as Socket, head));
-    const listener = started.use(await listen(server));
-    urls.set(port.name, `http://127.0.0.1:${listener.port}${port.mount}`);
+    const listener = started.use(await listen(server, port.port));
+    urls.set(port.name, `${port.tls ? "https" : "http"}://127.0.0.1:${listener.port}${port.mount}`);
   }
   const listeners = started.move();
 

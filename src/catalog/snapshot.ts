@@ -1,0 +1,49 @@
+import { readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import type { RoutingMode } from "../connection/current.ts";
+import { profileFile, replaceFile } from "../profile/files.ts";
+import { areFlags, type Flags } from "./flags.ts";
+
+/** By full model ID, what must be known to send a request to the model. */
+export type SnapshotRows = Record<string, { api: string } & Flags>;
+
+/** The result of the last successful refresh. Without it nothing is sent, whatever OMP has in its own cache. */
+export interface Snapshot {
+  /** Digest of the connection it belongs to. A snapshot of another connection counts as missing. */
+  digest: string;
+  mode: RoutingMode;
+  fetchedAt: string;
+  rows: SnapshotRows;
+}
+
+/** The snapshot of this connection, or undefined if there is none or it cannot be used. */
+export function readSnapshot(digest: string): Snapshot | undefined {
+  try {
+    const value = JSON.parse(readFileSync(profileFile.snapshot(), "utf8"));
+    return isSnapshot(value) && value.digest === digest ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Call it inside `withProfileLock`. */
+export function writeSnapshot(snapshot: Snapshot): Promise<void> {
+  return replaceFile(profileFile.snapshot(), `${JSON.stringify(snapshot, null, 2)}\n`);
+}
+
+/** Call it inside `withProfileLock`. */
+export function deleteSnapshot(): Promise<void> {
+  return rm(profileFile.snapshot(), { force: true });
+}
+
+function isSnapshot(value: unknown): value is Snapshot {
+  const { digest, mode, fetchedAt, rows } = (value ?? {}) as Partial<Snapshot>;
+  return (
+    typeof digest === "string" &&
+    (mode === "default" || mode === "family") &&
+    typeof fetchedAt === "string" &&
+    typeof rows === "object" &&
+    rows !== null &&
+    Object.values(rows).every((row) => typeof row?.api === "string" && areFlags(row))
+  );
+}

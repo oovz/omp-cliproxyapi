@@ -1,41 +1,52 @@
 import { expect, test } from "bun:test";
 import type { ExtensionAPI, ExtensionCommandContext } from "@oh-my-pi/pi-coding-agent";
 import { activate } from "../../src/index.ts";
+import { useEmptyProfile } from "./support.ts";
+
+useEmptyProfile();
 
 type Handler = (args: string, ctx: ExtensionCommandContext) => Promise<void> | void;
+
+const SIGNED_OUT = { authStorage: { keys: { peek: async () => undefined } } };
 
 /** Records what the extension registers with the host. */
 class Host {
   readonly providers: string[] = [];
   readonly commands = new Map<string, Handler>();
-  readonly startHandlers: ((event: unknown, ctx: unknown) => unknown)[] = [];
+  readonly handlers: { event: string; handler: (event: unknown, ctx: unknown) => unknown }[] = [];
   readonly api: ExtensionAPI;
 
   constructor(missing: (keyof ExtensionAPI)[] = []) {
     const api: Partial<Record<keyof ExtensionAPI, unknown>> = {
       registerProvider: (name: string) => this.providers.push(name),
       registerCommand: (name: string, { handler }: { handler: Handler }) => this.commands.set(name, handler),
-      on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) => {
-        if (event === "session_start") this.startHandlers.push(handler);
-      },
+      on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) =>
+        this.handlers.push({ event, handler }),
     };
     for (const name of missing) delete api[name];
     this.api = api as ExtensionAPI;
+  }
+
+  async #emit(type: string, ctx: unknown): Promise<void> {
+    for (const { event, handler } of this.handlers) if (event === type) await handler({ type }, ctx);
   }
 
   /** What the user is told when the session starts and then by `/cpa`. */
   async messages(): Promise<{ onStart: string[]; onCommand: string[] }> {
     const collect = async (run: (ctx: unknown) => unknown) => {
       const shown: string[] = [];
-      await run({ hasUI: true, ui: { notify: (message: string) => shown.push(message) } });
+      await run({
+        hasUI: true,
+        agent: { kind: "main" },
+        modelRegistry: SIGNED_OUT,
+        ui: { notify: (message: string) => shown.push(message) },
+      });
       return shown;
     };
-    return {
-      onStart: await collect(async (ctx) => {
-        for (const handler of this.startHandlers) await handler({ type: "session_start" }, ctx);
-      }),
-      onCommand: await collect((ctx) => this.commands.get("cpa")?.("", ctx as ExtensionCommandContext)),
-    };
+    const onStart = await collect((ctx) => this.#emit("session_start", ctx));
+    const onCommand = await collect((ctx) => this.commands.get("cpa")?.("", ctx as ExtensionCommandContext));
+    await this.#emit("session_shutdown", {});
+    return { onStart, onCommand };
   }
 }
 

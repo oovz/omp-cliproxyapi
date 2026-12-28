@@ -1,0 +1,36 @@
+import type { ExtensionAPI, ExtensionCommandContext } from "@oh-my-pi/pi-coding-agent";
+import { Refusal } from "../refusal.ts";
+import { statusLines } from "../status/index.ts";
+import { commandText } from "../text/command.ts";
+import { say } from "./say.ts";
+import type { Subcommand } from "./subcommand.ts";
+import { url } from "./url.ts";
+
+/** In the order in which `/cpa` lists them. */
+const SUBCOMMANDS: readonly Subcommand[] = [url];
+
+export function registerCommands(pi: ExtensionAPI): void {
+  pi.registerCommand("cpa", { description: commandText.description, handler: run });
+}
+
+async function run(input: string, ctx: ExtensionCommandContext): Promise<void> {
+  // Without an interface neither questions nor results would be seen, so no subcommand starts at all.
+  if (!ctx.hasUI) throw new Refusal(commandText.needsInterface);
+  const [name = "", ...args] = input.split(/\s+/).filter(Boolean);
+  try {
+    if (!name) return say(ctx, await overview(ctx), "info");
+    const subcommand = SUBCOMMANDS.find((candidate) => candidate.name === name);
+    if (!subcommand) throw new Refusal(commandText.unknown(name, usages()));
+    await subcommand.run(args, ctx);
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error;
+    say(ctx, error.message, "error");
+  }
+}
+
+async function overview(ctx: ExtensionCommandContext): Promise<string> {
+  const commands = SUBCOMMANDS.map(({ usage, summary }) => commandText.entry(usage, summary));
+  return [...(await statusLines(ctx)), "", commandText.commands, ...commands].join("\n");
+}
+
+const usages = () => ["/cpa", ...SUBCOMMANDS.map(({ usage }) => usage)];

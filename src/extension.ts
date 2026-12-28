@@ -1,18 +1,19 @@
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { say } from "./say.ts";
+import { registerCommands } from "./commands/index.ts";
+import { providerConflict } from "./profile/models-file.ts";
+import { registerProvider } from "./provider/index.ts";
+import { trackSession } from "./sessions.ts";
+import { registerUnavailable } from "./unavailable.ts";
 
-const PROVIDER_ID = "cliproxyapi";
-
-// Not a mistake: some host requests never pass through this extension. An address that cannot exist
-// keeps them from sending the key anywhere. Checked requests get the real address one by one.
-const PLACEHOLDER_BASE_URL = "https://cliproxyapi.invalid/v1";
-
-export const requiredMethods = ["registerCommand", "registerProvider"] as const;
+export const requiredMethods = ["on", "registerCommand", "registerProvider"] as const;
 
 export function register(pi: ExtensionAPI): void {
-  pi.registerProvider(PROVIDER_ID, { baseUrl: PLACEHOLDER_BASE_URL, api: "openai-responses" });
-  pi.registerCommand("cpa", {
-    description: "Show the CLIProxyAPI connection",
-    handler: async (_args, ctx) => say(ctx, "CLIProxyAPI is not connected.", "info"),
-  });
+  const conflict = providerConflict();
+  if (conflict) {
+    registerUnavailable(pi, conflict);
+    return;
+  }
+  trackSession(pi);
+  registerProvider(pi);
+  registerCommands(pi);
 }
