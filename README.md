@@ -8,6 +8,8 @@ An extension for [OMP](https://github.com/can1357/oh-my-pi) that adds the models
 
 The context window, output limit and input types of a model are what CLIProxyAPI announces. They have not been tested against the upstream service. If CLIProxyAPI announces nothing, the extension assumes a context window of 128,000 tokens and text input only, and requests do not name an output limit.
 
+Anthropic Messages is the exception, because every request in this protocol must name an output limit. If CLIProxyAPI announces none, the limit is 16,384 tokens, and thinking counts toward it. If replies are cut off, set a higher `maxTokens` for the model as shown below.
+
 `/cpa status` shows the values that OMP uses for the current model. If CLIProxyAPI announces something else, it shows that too.
 
 > [!IMPORTANT]
