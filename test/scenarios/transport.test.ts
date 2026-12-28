@@ -3,27 +3,20 @@ import { type Bench, startBench } from "../bench/index.ts";
 import type { Injection } from "../bench/proxy.ts";
 import type { RpcSession } from "../drivers/index.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
-import { notices, signIn, wrapped } from "./support.ts";
+import { attempts, notices, signIn, WEBSOCKETS, wrapped } from "./support.ts";
 
 /** The real CLIProxyAPI announces WebSockets for the first of these models and not for the second. */
 const ANNOUNCED = "acme/coder";
 const UNANNOUNCED = "acme/writer";
 const PATH = "/v1/responses";
-const SETTING = "providers.openaiResponsesWebsockets";
 /** OMP decides after a turn whether to send anything else. It would arrive within this time. */
 const SETTLE_MS = 1_500;
 
 const use = (model: string) => ({ args: ["--model", `cliproxyapi/${model}`] });
 
-/** Everything that asked a model for something, in order. */
-const attempts = (bench: Bench) =>
-  bench.proxy.requests
-    .filter(({ upgrade, method }) => upgrade || method === "POST")
-    .map(({ upgrade, client }) => `${upgrade ? "handshake" : "request"} ${client.status}`);
-
 async function start(s: Scenario, websockets: boolean, modelOverrides?: object) {
   const bench = await s.use(startBench());
-  const omp = await s.omp({ settings: { [SETTING]: websockets, "retry.enabled": false } });
+  const omp = await s.omp({ settings: { [WEBSOCKETS]: websockets, "retry.enabled": false } });
   if (modelOverrides) {
     await omp.writeAgentFile(
       "models.yml",

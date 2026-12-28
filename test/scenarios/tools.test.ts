@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { type Bench, type Channel, startBench } from "../bench/index.ts";
 import { ENHANCED_CATALOG } from "../bench/proxy.ts";
 import type { Reply, ToolCall, UpstreamRecord } from "../bench/upstream.ts";
-import type { RpcFrame, RpcSession } from "../drivers/rpc.ts";
+import type { RpcSession } from "../drivers/rpc.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
-import { signIn } from "./support.ts";
+import { signIn, toolsRun } from "./support.ts";
 
 const NATIVE = "acme/native";
 const PLAIN = "acme/plain";
@@ -70,17 +70,6 @@ function read(bench: Bench, id: string): ToolCall {
   return { id, name: "read", arguments: { path: "other.txt" } };
 }
 
-/** Tools that ran. OMP also reports calls that it drops, and marks their results as not executed. */
-function run(frames: RpcFrame[]): string[] {
-  const dropped = frames
-    .filter(({ result }) => (result as { details?: { executed?: boolean } })?.details?.executed === false)
-    .map(({ toolCallId }) => toolCallId);
-  return frames
-    .filter(({ type, toolCallId }) => type === "tool_execution_start" && !dropped.includes(toolCallId))
-    .map(({ toolName }) => String(toolName))
-    .sort();
-}
-
 /** Calls and results of the conversation in every request, in order. */
 const history = ({ requests }: Pick<Bench["proxy"], "requests">) =>
   requests.map(({ body }) =>
@@ -109,7 +98,7 @@ for (const [name, model, native, format, state] of [
     });
     const first = await rpc.prompt("Change the note and read the other file");
     expect(first).toMatchObject({ status: "completed", text: "OK" });
-    expect(run(first.frames)).toEqual(["edit", "read"]);
+    expect(toolsRun(first.frames)).toEqual(["edit", "read"]);
     const ends = first.frames.filter(({ type }) => type === "tool_execution_end");
     expect(ends.map(({ isError }) => isError)).toEqual([false, false]);
     expect(await content("note.txt")).toBe("first\nsecond\n");
@@ -117,7 +106,7 @@ for (const [name, model, native, format, state] of [
     // The results stay part of the conversation and nothing runs again.
     const next = await rpc.prompt("Thanks");
     expect(next).toMatchObject({ status: "completed", text: "OK" });
-    expect(run(next.frames)).toEqual([]);
+    expect(toolsRun(next.frames)).toEqual([]);
     expect(await content("note.txt")).toBe("first\nsecond\n");
 
     const call = native ? "custom_tool_call" : "function_call";
@@ -148,14 +137,14 @@ scenario("O4", "results stay usable when the next model takes the other format",
   const select = (modelId: string) => rpc.request({ type: "set_model", provider: "cliproxyapi", modelId });
 
   bench.upstreams.codex.enqueue({ tools: [edit(bench, "edit-1", true, "second")] });
-  expect(run((await rpc.prompt("Change the note")).frames)).toEqual(["edit"]);
+  expect(toolsRun((await rpc.prompt("Change the note")).frames)).toEqual(["edit"]);
   await select(PLAIN);
   bench.upstreams.codex.enqueue({ tools: [edit(bench, "edit-2", false, "third")] });
-  expect(run((await rpc.prompt("Once more")).frames)).toEqual(["edit"]);
+  expect(toolsRun((await rpc.prompt("Once more")).frames)).toEqual(["edit"]);
   await select(NATIVE);
   const last = await rpc.prompt("Thanks");
   expect(last).toMatchObject({ status: "completed", text: "OK" });
-  expect(run(last.frames)).toEqual([]);
+  expect(toolsRun(last.frames)).toEqual([]);
   expect(await content("note.txt")).toBe("first\nthird\nsecond\n");
 
   const [native, plain] = [{ edit: "custom" }, { edit: "function" }];
@@ -284,7 +273,7 @@ for (const [name, { replies, moment, outcomes, ran, files }] of Object.entries(C
     expect(bench.proxy.requests.map(({ client }) => client.outcome)).toEqual(
       outcomes.map((outcome) => (outcome === "complete" ? outcome : "closed")),
     );
-    expect(run(rpc.frames)).toEqual(ran);
+    expect(toolsRun(rpc.frames)).toEqual(ran);
     expect(await written()).toEqual(expected);
     expect(
       rpc.frames.filter(({ type, method }) => method === "notify" || type === "extension_error"),
@@ -295,7 +284,7 @@ for (const [name, { replies, moment, outcomes, ran, files }] of Object.entries(C
     expect(next).toMatchObject({ status: "completed", text: "OK" });
     await Bun.sleep(SETTLE_MS);
     expect(bench.proxy.requests).toHaveLength(outcomes.length + 1);
-    expect(run(rpc.frames)).toEqual(ran);
+    expect(toolsRun(rpc.frames)).toEqual(ran);
     expect(await written()).toEqual(expected);
   });
 }

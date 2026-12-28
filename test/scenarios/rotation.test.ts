@@ -5,13 +5,21 @@ import { type Bench, startBench } from "../bench/index.ts";
 import { ENHANCED_CATALOG, OWNERSHIP_CATALOG } from "../bench/proxy.ts";
 import type { OmpProfile, RpcSession, TuiSession } from "../drivers/index.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
-import { activeLogins, CONFIG, notices, SNAPSHOT, signIn, wrapped } from "./support.ts";
+import {
+  activeLogins,
+  CONFIG,
+  KEEP,
+  KEY_QUESTION,
+  NEW,
+  notices,
+  SNAPSHOT,
+  signIn,
+  WHICH_KEY,
+  wrapped,
+} from "./support.ts";
 
 const MODEL = ["--model", "cliproxyapi/acme/coder"];
 const REJECTION = { status: 401, body: { error: "Invalid API key" } };
-const KEEP = "Keep the current key";
-const NEW = "Enter a new key";
-const KEY_QUESTION = "API key for http";
 
 /** A profile that is signed in at `main` with the first key, and the bench without records of that. */
 async function connected(s: Scenario) {
@@ -254,7 +262,7 @@ scenario("C5", "a service without the current model stops it until another one i
       models: models.filter(({ slug }: { slug: string }) => slug !== "acme/coder"),
     }),
   });
-  rpc.onDialog("Which API key", { value: KEEP });
+  rpc.onDialog(WHICH_KEY, { value: KEEP });
   expect((await command(rpc, `/cpa url ${team}`)).sort()).toEqual([
     expect.stringMatching(/^CLIProxyAPI no longer offers acme\/coder.*\/model\.$/),
     `Checking ${team}...`,
@@ -295,13 +303,13 @@ scenario("C5", "routing by model owner stays on and decides about the new servic
 
   // Both lists are needed, so without the owners the service is not used.
   const failing = bench.proxy.inject({ port: "team", path: OWNERSHIP_CATALOG, respond: { status: 503 } });
-  rpc.onDialog("Which API key", { value: KEEP });
+  rpc.onDialog(WHICH_KEY, { value: KEEP });
   expect((await command(rpc, `/cpa url ${team}`)).at(-1)).toContain("/cpa routing off");
   expect(failing.fired).toBe(1);
   expect(await saved(omp)).toEqual(before);
   bench.reset();
 
-  rpc.onDialog("Which API key", { value: KEEP });
+  rpc.onDialog(WHICH_KEY, { value: KEEP });
   expect((await command(rpc, `/cpa url ${team}`)).at(-1)).toStartWith(`Connected to ${team}.`);
   expect(JSON.parse((await omp.readAgentFile(CONFIG)) ?? "")).toMatchObject({ routeByModelFamily: true });
   bench.reset();
@@ -325,7 +333,7 @@ async function twoProcesses(s: Scenario, bench: Bench, omp: OmpProfile) {
 
 /** Change the address and the key in one of the processes. */
 async function moveToTeam(rpc: RpcSession, bench: Bench) {
-  rpc.onDialog("Which API key", { value: NEW });
+  rpc.onDialog(WHICH_KEY, { value: NEW });
   rpc.onDialog(KEY_QUESTION, { value: bench.keys.secondary });
   return command(rpc, `/cpa url ${bench.proxy.url("team")}`);
 }
