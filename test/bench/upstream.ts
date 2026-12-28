@@ -21,6 +21,8 @@ export interface Reply {
   headers?: Record<string, string>;
   /** Error body. Strings are sent verbatim, other values as JSON. Defaults to an OpenAI-style error. */
   body?: unknown;
+  /** Visible reasoning in front of everything else, with `REASONING_STATE` wherever the protocol has a place for it. */
+  reasoning?: string;
   /** Defaults to "OK" when there are no tool calls. An empty string gives an empty reply. */
   text?: string;
   tools?: ToolCall[];
@@ -56,9 +58,16 @@ export interface Frame {
   stage?: Exclude<Stage, "headers">;
 }
 
+/**
+ * What a provider attaches to its reasoning and only it can read: a signature or encrypted content. It is valid
+ * Base64, because clients drop anything else before it could reach the wrong protocol.
+ */
+export const REASONING_STATE = Buffer.from("reasoning state of the mock upstream").toString("base64");
+
 /** The complete content of a successful reply, with all defaults filled in. */
 export interface Content {
   model: string;
+  reasoning?: string;
   text: string;
   tools: (ToolCall & { id: string })[];
 }
@@ -134,7 +143,8 @@ export async function startUpstream(protocol: Protocol, recorder: Recorder): Pro
 
     const model = (body as { model?: string } | undefined)?.model ?? "";
     const tools = (reply.tools ?? []).map((tool) => ({ ...tool, id: tool.id ?? nextId("call") }));
-    const content = { model, tools, text: reply.text ?? (tools.length > 0 ? "" : "OK") };
+    const { reasoning } = reply;
+    const content = { model, reasoning, tools, text: reply.text ?? (tools.length > 0 ? "" : "OK") };
     if (!protocol.streams(body)) {
       if (!protocol.whole) throw new Error("This upstream only answers streaming requests");
       if (cut || stall || event) throw new Error("cut, stall and event need a streaming request");

@@ -6,7 +6,7 @@ import { ENHANCED_CATALOG } from "../bench/proxy.ts";
 import type { Reply, ToolCall, UpstreamRecord } from "../bench/upstream.ts";
 import type { RpcSession } from "../drivers/rpc.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
-import { signIn, toolsRun } from "./support.ts";
+import { edit, history, signIn, toolsRun } from "./support.ts";
 
 const NATIVE = "acme/native";
 const PLAIN = "acme/plain";
@@ -57,24 +57,11 @@ async function start(s: Scenario) {
 
 const use = (model: string) => ({ args: ["--model", `cliproxyapi/${model}`] });
 
-/** A call of OMP's edit tool, which has a grammar. Running it twice would add the line twice. */
-function edit(bench: Bench, id: string, native: boolean, line: string): ToolCall {
-  bench.labels.name(id, id);
-  const input = ["@@:open note.txt", "@@:find", "first", "@@:after", line].join("\n");
-  return { id, name: "edit", ...(native ? { input } : { arguments: { input } }) };
-}
-
 /** A call of a tool without a grammar. */
 function read(bench: Bench, id: string): ToolCall {
   bench.labels.name(id, id);
   return { id, name: "read", arguments: { path: "other.txt" } };
 }
-
-/** Calls and results of the conversation in every request, in order. */
-const history = ({ requests }: Pick<Bench["proxy"], "requests">) =>
-  requests.map(({ body }) =>
-    (body?.turns ?? []).filter(({ call }) => call).map(({ kind, call }) => `${kind} ${call}`),
-  );
 
 /** How each request offers the two tools. */
 const offers = ({ requests }: { requests: Pick<Bench["proxy"]["requests"][number], "body">[] }) =>

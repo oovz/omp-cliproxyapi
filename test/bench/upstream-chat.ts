@@ -21,7 +21,7 @@ const header = (model: string) => ({
   model,
 });
 
-function stream({ model, text, tools }: Content): Frame[] {
+function stream({ model, reasoning, text, tools }: Content): Frame[] {
   const frames: Frame[] = [];
   const common = { ...header(model), object: "chat.completion.chunk" };
   const send = (fields: Record<string, unknown>, stage?: Frame["stage"]) =>
@@ -30,6 +30,8 @@ function stream({ model, text, tools }: Content): Frame[] {
     send({ choices: [{ index: 0, delta: value, finish_reason: null }] }, stage);
 
   delta({ role: "assistant", content: "" });
+  // Chat has no field for a signature.
+  if (reasoning) delta({ reasoning_content: reasoning });
   const deltas = textDeltas(text);
   for (const [index, content] of deltas.entries()) {
     delta({ content }, index === 0 ? "first-text" : undefined);
