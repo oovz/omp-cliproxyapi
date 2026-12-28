@@ -249,8 +249,16 @@ test("a late answer is an error if this process has published nothing newer", as
 });
 
 test("OMP does not repeat a request because of the wording of a refusal", () => {
-  const { notConnected, unconfirmed, runtimeKey, changedDuringRequest, otherAddress } = connectionText;
-  const refusals = [notConnected, unconfirmed, runtimeKey, changedDuringRequest, otherAddress];
+  const { notConnected, unconfirmed, runtimeKey, savedKeyVariable } = connectionText;
+  const { changedDuringRequest, otherAddress } = connectionText;
+  const refusals = [
+    notConnected,
+    unconfirmed,
+    runtimeKey,
+    savedKeyVariable,
+    changedDuringRequest,
+    otherAddress,
+  ];
   for (const text of [...refusals, ...Object.values(requestText)]) {
     expect([text, retriable(classifyError(new Error(text)))]).toEqual([text, false]);
   }

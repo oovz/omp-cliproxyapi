@@ -1,4 +1,4 @@
-import { usesRuntimeKey } from "../connection/current.ts";
+import { keyObstacle } from "../connection/current.ts";
 import { PROVIDER_ID } from "../identity.ts";
 import { bindingMatches } from "../profile/binding.ts";
 import { readConfig } from "../profile/config.ts";
@@ -14,7 +14,7 @@ export const connectionStatus: StatusItem = async (ctx) => {
     const key = await storage.keys.peek(PROVIDER_ID);
     if (!key) return [connectionText.notConnected, address];
     if (binding && bindingMatches(binding, baseUrl, key)) return [connectionText.stateConnected, address];
-    return [usesRuntimeKey(storage) ? connectionText.runtimeKey : connectionText.stateUnconfirmed, address];
+    return [keyObstacle(storage) ?? connectionText.stateUnconfirmed, address];
   } catch (error) {
     if (error instanceof Refusal) return [error.notice];
     throw error;

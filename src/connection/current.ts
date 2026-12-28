@@ -1,4 +1,5 @@
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+import { $envExact } from "@oh-my-pi/pi-utils";
 import { PROVIDER_ID } from "../identity.ts";
 import { bindingMatches } from "../profile/binding.ts";
 import { type Config, readConfig } from "../profile/config.ts";
@@ -32,11 +33,17 @@ export function requireConnection(key: string | undefined): Connection {
   const { baseUrl: root, binding } = config;
   if (!binding || !bindingMatches(binding, root, key)) {
     const storage = currentSession()?.modelRegistry.authStorage;
-    throw new Refusal(
-      storage && usesRuntimeKey(storage) ? connectionText.runtimeKey : connectionText.unconfirmed,
-    );
+    throw new Refusal((storage && keyObstacle(storage)) ?? connectionText.unconfirmed);
   }
   return { root, digest: binding.digest, mode: routingMode(config) };
+}
+
+/** Why OMP does not offer the saved key, if it has one but offers another text in its place. */
+export function keyObstacle(storage: AuthStorage): string | undefined {
+  if (usesRuntimeKey(storage)) return connectionText.runtimeKey;
+  // Confirming the key again would not help: OMP replaces it by the value of the variable every time.
+  const saved = storage.credentials.get(PROVIDER_ID);
+  return saved?.type === "api_key" && $envExact(saved.key) ? connectionText.savedKeyVariable : undefined;
 }
 
 /** Whether `--api-key` is in use. It outranks every saved key. */

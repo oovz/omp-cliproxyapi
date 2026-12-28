@@ -38,6 +38,8 @@ export const connectionText = {
   unconfirmed: `The saved key is not confirmed for the current CLIProxyAPI address, so nothing was sent. ${CONFIRM}`,
   runtimeKey:
     "CLIProxyAPI cannot use a key from --api-key. Restart OMP without that option, then run /login if needed.",
+  savedKeyVariable:
+    "The saved API key is also the name of an environment variable, and OMP would send the value of the variable, so nothing was sent. Rename the variable and restart OMP, or run /login with another key.",
   changedDuringRequest: "The CLIProxyAPI connection changed during this request, so nothing more was sent.",
   otherAddress: "A request to an address outside the CLIProxyAPI connection was stopped.",
 
