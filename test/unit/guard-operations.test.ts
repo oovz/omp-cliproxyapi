@@ -15,9 +15,11 @@ import { createBinding } from "../../src/profile/binding.ts";
 import { providerConflict } from "../../src/profile/models-file.ts";
 import { chat } from "../../src/protocols/chat.ts";
 import { gemini } from "../../src/protocols/gemini.ts";
+import { messages } from "../../src/protocols/messages.ts";
 import type { Protocol } from "../../src/protocols/protocol.ts";
 import { responses } from "../../src/protocols/responses.ts";
 import { stream } from "../../src/provider/stream.ts";
+import { claudeProtocol } from "../bench/upstream-claude.ts";
 import { type Arrival, Handshake, type Receiver, startReceiver } from "./receiver.ts";
 import {
   CONFIG,
@@ -35,6 +37,7 @@ import {
 
 const MODEL = "team/coder";
 const CHAT_MODEL = "team/writer";
+const CLAUDE_MODEL = "team/thinker";
 const GEMINI_MODEL = "team/gem";
 const SOCKET_MODEL = "team/socket";
 const EFFORTS = { supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }] };
@@ -65,6 +68,14 @@ const REPLY = REPLY_EVENTS.map((event) => `event: ${event.type}\ndata: ${JSON.st
   "",
 );
 
+const CLAUDE_REPLY = claudeProtocol
+  .stream({ model: "upstream", text: "OK", tools: [] })
+  .map(({ data }) => data)
+  .join("");
+
+/** What a message gets if it does not ask for Responses. */
+const REPLIES = { "/chat/completions": CHAT_REPLY, "/messages?beta=true": CLAUDE_REPLY };
+
 const GEMINI_REPLY = `data: ${JSON.stringify({
   candidates: [{ content: { role: "model", parts: [{ text: "OK" }] }, finishReason: "STOP" }],
 })}\n\n`;
@@ -76,7 +87,7 @@ function succeed({ method, url = "" }: IncomingMessage, response: ServerResponse
   const message = method === "POST";
   response.writeHead(200, { "content-type": message ? "text/event-stream" : "application/json" });
   if (message && url.includes("/v1beta/")) response.end(GEMINI_REPLY);
-  else if (message) response.end(url.endsWith("/chat/completions") ? CHAT_REPLY : REPLY);
+  else if (message) response.end(Object.entries(REPLIES).find(([path]) => url.endsWith(path))?.[1] ?? REPLY);
   else response.end(url.includes("client_version") ? LIST : OWNERS);
 }
 
@@ -116,6 +127,7 @@ function save(baseUrl: string, key: string) {
     rows: {
       [MODEL]: { api: "openai-responses", ...flags },
       [CHAT_MODEL]: { api: "openai-completions", ...flags },
+      [CLAUDE_MODEL]: { api: "anthropic-messages", ...flags },
       [GEMINI_MODEL]: { api: "google-generative-ai", ...flags },
       [SOCKET_MODEL]: { api: "openai-responses", ...flags, websockets: true },
     },
@@ -129,10 +141,12 @@ interface Operation {
   settings?: object;
   /** It starts with the handshake of a WebSocket. */
   upgrade?: true;
+  /** Makes OMP's adapter send a corrected request for the same message, if the usual reason does not. */
+  rejection?: string;
+  /** The same for an adapter that corrects nothing: a reply that it asks the rest of. */
+  continues?: string;
   /** Where the key is, if it is not in the usual header. */
   keys?: Record<string, string>;
-  /** A reply that OMP's adapter asks the rest of. It does not correct a request that was rejected. */
-  continues?: string;
   /** Rejects with what the user is told if it fails. */
   run(key?: string): Promise<unknown>;
 }
@@ -204,11 +218,20 @@ const routingOn: Operation = {
   run: (key = KEY) => switchRouting(hostWith(key), "family"),
 };
 
-const messageTo = (id: string, protocol: Protocol, path: string, upgrade?: true): Operation => ({
-  ...{ paths: [path], upgrade },
+const messageTo = (
+  id: string,
+  protocol: Protocol,
+  path: string,
+  { upgrade, rejection }: Pick<Operation, "upgrade" | "rejection"> = {},
+): Operation => ({
+  ...{ paths: [path], upgrade, rejection },
   async run(key) {
     const row = modelRow(id, EFFORTS, protocol);
-    const model = buildModel({ ...row, provider: PROVIDER_ID, baseUrl: PLACEHOLDER_BASE_URL } as never);
+    const model = buildModel({
+      ...{ ...row, provider: PROVIDER_ID, baseUrl: PLACEHOLDER_BASE_URL },
+      // OMP adds this to every Messages model of a custom provider.
+      ...(protocol === messages ? { isOAuth: true } : {}),
+    } as never);
     const context = { messages: [{ role: "user" as const, content: "Hello", timestamp: 0 }] };
     // What OMP passes for a conversation while its setting for WebSockets is on.
     const socket = upgrade && { preferWebsockets: true, providerSessionState: new Map(), sessionId: "s" };
@@ -222,11 +245,14 @@ const message = messageTo(MODEL, responses, "/v1/responses");
 const MESSAGES = {
   "a message": message,
   "a Chat message": messageTo(CHAT_MODEL, chat, "/v1/chat/completions"),
+  "a Messages message": messageTo(CLAUDE_MODEL, messages, "/v1/messages?beta=true", {
+    rejection: "cache_control: Extra inputs are not permitted",
+  }),
   "a Gemini message": {
     ...messageTo(GEMINI_MODEL, gemini, "/v1beta/models/team/gem:streamGenerateContent?alt=sse"),
     ...{ keys: { "x-goog-api-key": KEY }, continues: GEMINI_CONTINUES },
   },
-  "a message over a WebSocket": messageTo(SOCKET_MODEL, responses, "/v1/responses", true),
+  "a message over a WebSocket": messageTo(SOCKET_MODEL, responses, "/v1/responses", { upgrade: true }),
 };
 const REFRESHES = { "a refresh": refresh, "a refresh with routing by owner": byOwner(refresh) };
 const SWITCHES = { "turning routing on": routingOn, "turning routing off": routingOff };
@@ -336,16 +362,13 @@ test("without a key nothing is sent", async () => {
   expect(service.arrivals).toHaveLength(1);
 });
 
-/** Makes OMP's adapter send a corrected request, which belongs to the same message. */
-const REJECTION = JSON.stringify({
-  error: { message: 'level "high" not supported, valid levels: low', type: "invalid_request_error" },
-});
-
 /**
  * `meanwhile` runs between the first request of a message and the answer that asks for a second one. After a
  * handshake that is the same message without a WebSocket.
  */
-function rejectOnce({ continues }: Operation, meanwhile: () => void) {
+function rejectOnce({ rejection, continues }: Operation, meanwhile: () => void) {
+  const message = rejection ?? 'level "high" not supported, valid levels: low';
+  const body = JSON.stringify({ error: { message, type: "invalid_request_error" } });
   let rejected = false;
   answer = (request, response) => {
     if (rejected) return succeed(request, response);
@@ -353,7 +376,7 @@ function rejectOnce({ continues }: Operation, meanwhile: () => void) {
     meanwhile();
     if (response instanceof Handshake) response.writeHead(405).end();
     else if (continues) response.writeHead(200, { "content-type": "text/event-stream" }).end(continues);
-    else response.writeHead(400, { "content-type": "application/json" }).end(REJECTION);
+    else response.writeHead(400, { "content-type": "application/json" }).end(body);
   };
 }
 

@@ -127,6 +127,25 @@ function chatTurns(body: Json, labels: Labels): Turn[] {
   });
 }
 
+function claudeTurns(body: Json, labels: Labels): Turn[] {
+  const blocks = (content: unknown) =>
+    typeof content === "string" ? [{ type: "text", text: content }] : objects(content);
+  const system = blocks(body.system).map((block) =>
+    messageTurn({ role: "system", content: [block] }, labels),
+  );
+  const messages = objects(body.messages).flatMap((message) => {
+    const turns = blocks(message.content).map(({ type, id, tool_use_id }): Turn => {
+      if (type === "tool_use") return { kind: "tool_call", call: labels.of("call", text(id) ?? "") };
+      if (type === "tool_result")
+        return { kind: "tool_result", role: "tool", call: labels.of("call", text(tool_use_id) ?? "") };
+      return messageTurn(message, labels);
+    });
+    // Several texts or images in a row are one turn.
+    return turns.filter(({ kind }, index) => kind !== "message" || turns[index - 1]?.kind !== "message");
+  });
+  return [...system, ...messages];
+}
+
 const GEMINI_PATH = /\/models\/(.+):streamGenerateContent$/;
 
 /** A result has the ID of its call only for models that OMP knows to accept one, so names link the two. */
@@ -175,6 +194,11 @@ const READERS: Reader[] = [
     effort: (body) => isObject(body.reasoning) && body.reasoning.effort,
   },
   { path: /\/chat\/completions$/, turns: chatTurns, effort: (body) => body.reasoning_effort },
+  {
+    path: /\/messages$/,
+    turns: claudeTurns,
+    effort: (body) => isObject(body.output_config) && body.output_config.effort,
+  },
   {
     path: GEMINI_PATH,
     turns: geminiTurns,

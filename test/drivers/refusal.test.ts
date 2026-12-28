@@ -79,6 +79,45 @@ test("a refused message is not repeated, and the user gets the reason as an erro
   expect(bench.proxy.requests).toHaveLength(2);
 }, 120_000);
 
+// OMP's Messages adapter calls every error of a request a connection error, which its session repeats.
+test("a Messages request stopped halfway names the reason and is not repeated", async () => {
+  const model = "acme/thinker";
+  await using bench = await startBench({
+    channels: [{ kind: "claude", models: [{ name: "claude-test", alias: model }] }],
+  });
+  await using omp = await OmpProfile.create();
+  await omp.writeAgentFile(CONFIG, JSON.stringify({ routeByModelFamily: true }));
+  await signIn(omp, bench);
+  const saved = JSON.parse((await omp.readAgentFile(CONFIG)) ?? "");
+  await using rpc = await omp.rpc({ args: ["--model", `cliproxyapi/${model}`] });
+  // After this answer OMP's adapter sends the same message again, without cache breakpoints.
+  const message = "cache_control: Extra inputs are not permitted";
+  const rejection = {
+    ...{ method: "POST", times: 1 },
+    respond: { status: 400, body: { error: { type: "invalid_request_error", message } } },
+  };
+
+  bench.reset();
+  bench.proxy.inject(rejection);
+  expect(await rpc.prompt("Hello")).toMatchObject({ status: "completed", text: "OK" });
+  expect(bench.proxy.requests).toHaveLength(2);
+
+  // OMP remembers for the whole conversation that breakpoints were refused.
+  await rpc.request({ type: "new_session" });
+  bench.reset();
+  const release = Promise.withResolvers<void>();
+  const held = bench.proxy.inject({ ...rejection, delay: release.promise });
+  const pending = rpc.prompt("Hello");
+  while (held.fired === 0) await Bun.sleep(20);
+  await omp.writeAgentFile(CONFIG, JSON.stringify({ ...saved, baseUrl: bench.proxy.url("team") }));
+  release.resolve();
+  const turn = await pending;
+  expect(turn).toMatchObject({ status: "error", error: expect.stringContaining("Run /login or /cpa key") });
+  expect(notices(turn)).toEqual([turn.error]);
+  expect(turn.frames.filter(({ type }) => type.startsWith("auto_retry"))).toEqual([]);
+  expect(bench.proxy.requests).toMatchObject([{ port: "main", client: { status: 400 } }]);
+}, 120_000);
+
 // OMP's Gemini adapter asks for the rest of a reply several times, whatever the error was.
 test("a Gemini reply stopped between two parts names the reason once and is not repeated", async () => {
   const model = "acme/gem";

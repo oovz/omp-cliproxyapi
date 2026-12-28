@@ -4,6 +4,7 @@ import { type ObservingProxy, type ProxyPort, startProxy } from "./proxy.ts";
 import { Labels, type Probe, Recorder } from "./record.ts";
 import { type Protocol, startUpstream, type Upstream } from "./upstream.ts";
 import { chatProtocol } from "./upstream-chat.ts";
+import { claudeProtocol } from "./upstream-claude.ts";
 import { codexProtocol } from "./upstream-codex.ts";
 import { geminiProtocol } from "./upstream-gemini.ts";
 
@@ -47,6 +48,12 @@ const CHANNELS = {
       "base-url": url,
       "api-key-entries": [{ "api-key": key }],
     }),
+  },
+  claude: {
+    protocol: claudeProtocol,
+    section: "claude-api-key",
+    // Otherwise CLIProxyAPI puts instructions of its own in front of those of a client it does not know.
+    entry: (_channel, url, key) => ({ "api-key": key, "base-url": url, cloak: { mode: "never" } }),
   },
   gemini: {
     protocol: geminiProtocol,

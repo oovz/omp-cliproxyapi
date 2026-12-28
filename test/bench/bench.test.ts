@@ -5,6 +5,7 @@ import { ENHANCED_CATALOG, OWNERSHIP_CATALOG } from "./proxy.ts";
 
 const CODEX = "acme/coder";
 const CHAT = "acme/writer";
+const CLAUDE = "acme/thinker";
 const GEMINI = "acme/gem";
 const PROMPT = "prompt-marker-4711";
 const INSTRUCTIONS = "instruction-marker-4712";
@@ -12,7 +13,11 @@ const INSTRUCTIONS = "instruction-marker-4712";
 let bench: Bench;
 beforeAll(async () => {
   bench = await startBench({
-    channels: [...DEFAULT_CHANNELS, { kind: "gemini", models: [{ name: "gemini-test", alias: GEMINI }] }],
+    channels: [
+      ...DEFAULT_CHANNELS,
+      { kind: "claude", models: [{ name: "claude-test", alias: CLAUDE }] },
+      { kind: "gemini", models: [{ name: "gemini-test", alias: GEMINI }] },
+    ],
     probe: ({ body }) => ({ prompts: JSON.stringify(body).split(PROMPT).length - 1 }),
   });
 }, 120_000);
@@ -65,6 +70,7 @@ describe("normal operation", () => {
   test.each([
     [CODEX, "codex", "gpt-6.1-sol"],
     [CHAT, "chat", "kimi-k2"],
+    [CLAUDE, "claude", "claude-test"],
     [GEMINI, "gemini", "gemini-test"],
   ] as const)("%s answers a direct request to CLIProxyAPI", async (model, kind, upstreamModel) => {
     bench.upstreams[kind].enqueue({ text: "forty-two" });
@@ -101,6 +107,7 @@ describe("normal operation", () => {
   test.each([
     [CODEX, "codex"],
     [CHAT, "chat"],
+    [CLAUDE, "claude"],
     [GEMINI, "gemini"],
   ] as const)("%s calls a function and receives its result", async (model, kind) => {
     bench.upstreams[kind].respond(({ record }) =>
@@ -186,6 +193,7 @@ describe("upstream faults", () => {
   test.each([
     [CODEX, "codex"],
     [CHAT, "chat"],
+    [CLAUDE, "claude"],
     [GEMINI, "gemini"],
   ] as const)("%s: a status reaches the client after one upstream request", async (model, kind) => {
     for (const status of [429, 503, 403]) {
@@ -203,6 +211,7 @@ describe("upstream faults", () => {
   test.each([
     [CODEX, "codex"],
     [CHAT, "chat"],
+    [CLAUDE, "claude"],
     [GEMINI, "gemini"],
   ] as const)("%s: the stream breaks at the chosen point", async (model, kind) => {
     const upstream = bench.upstreams[kind];
@@ -232,6 +241,7 @@ describe("upstream faults", () => {
   test.each([
     ["codex", "/responses"],
     ["chat", "/chat/completions"],
+    ["claude", "/v1/messages"],
     ["gemini", "/v1beta/models/any:streamGenerateContent?alt=sse"],
   ] as const)("the %s upstream really drops the connection", async (kind, path) => {
     const { url } = bench.upstreams[kind];
@@ -339,7 +349,7 @@ describe("observing proxy", () => {
     });
     const edited = await json(catalog());
     expect(edited.models.map((model: { slug: string }) => model.slug)).toEqual([CHAT]);
-    expect((await json(catalog())).models).toHaveLength(3);
+    expect((await json(catalog())).models).toHaveLength(4);
 
     const data = [{ id: CODEX, object: "model", owned_by: "anthropic" }];
     bench.proxy.inject({ path: OWNERSHIP_CATALOG, respond: { body: { object: "list", data } } });

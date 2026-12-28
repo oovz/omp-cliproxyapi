@@ -41,8 +41,8 @@ export interface Protocol {
   requiresMaxTokens: boolean;
   /** Protocol details for OMP. `reasoning` tells whether the model has any usable level. */
   compat(model: CatalogModel, reasoning: boolean): ProviderModelConfig["compat"];
-  /** How requests are sent. Requests of a protocol without it are refused. */
-  sending?: Sending;
+  /** How requests are sent. */
+  sending: Sending;
 }
 
 export interface Sending {

@@ -13,10 +13,12 @@ const TIMEOUT = 180_000;
 const MODEL = "acme/coder";
 /** Uses Chat Completions while routing by owner is on. */
 const CHAT_MODEL = "acme/writer";
+const CLAUDE_MODEL = "acme/thinker";
 const GEMINI_MODEL = "acme/gem";
 const GEMINI_PATH = `/v1beta/models/${GEMINI_MODEL}:streamGenerateContent?alt=sse`;
 const CHANNELS = [
   ...DEFAULT_CHANNELS,
+  { kind: "claude" as const, models: [{ name: "claude-test", alias: CLAUDE_MODEL }] },
   { kind: "gemini" as const, models: [{ name: "gemini-test", alias: GEMINI_MODEL }] },
 ];
 const POST = { method: "POST", path: "/v1/responses" };
@@ -44,7 +46,7 @@ test(
       models: [{ id: MODEL, reasoning: false, headers }],
     };
     const modelOverrides = Object.fromEntries(
-      [MODEL, CHAT_MODEL, GEMINI_MODEL].map((id) => [id, { headers }]),
+      [MODEL, CHAT_MODEL, CLAUDE_MODEL, GEMINI_MODEL].map((id) => [id, { headers }]),
     );
     const providers = { cliproxyapi: { modelOverrides }, direct };
     await omp.writeAgentFile("models.yml", JSON.stringify({ providers }));
@@ -55,6 +57,7 @@ test(
     for (const [modelId, path, header] of [
       [MODEL, "/v1/responses", "authorization"],
       [CHAT_MODEL, "/v1/chat/completions", "authorization"],
+      [CLAUDE_MODEL, "/v1/messages?beta=true", "authorization"],
       [GEMINI_MODEL, GEMINI_PATH, "x-goog-api-key"],
     ] as const) {
       bench.reset();
@@ -175,6 +178,11 @@ test.each([
   [
     "routing by owner and Chat Completions",
     ...([BY_OWNER, CHAT_MODEL, "/v1/chat/completions"] as const),
+    ["/v1/models", "/v1/models?client_version=pi"],
+  ],
+  [
+    "routing by owner and Messages",
+    ...([BY_OWNER, CLAUDE_MODEL, "/v1/messages?beta=true"] as const),
     ["/v1/models", "/v1/models?client_version=pi"],
   ],
   [

@@ -68,6 +68,20 @@ export const PROTOCOL_CASES: ProtocolCase[] = [
     },
   },
   {
+    name: "messages",
+    owners: ["anthropic"],
+    channel: { kind: "claude", models: [{ name: "claude-test", alias: "acme/thinker" }] },
+    model: "acme/thinker",
+    path: "/v1/messages?beta=true",
+    outputLimit: "max_tokens",
+    unknownOutputLimit: 16_384,
+    reasoning: {
+      ...{ scenario: "P5/messages", field: "output_config.effort" },
+      levels: Object.fromEntries(["low", "medium", "high", "xhigh", "max"].map((level) => [level, level])),
+      off: { "thinking.type": "disabled" },
+    },
+  },
+  {
     name: "gemini",
     owners: ["google", "antigravity"],
     channel: { kind: "gemini", models: [{ name: "gemini-test", alias: "acme/gem" }] },
