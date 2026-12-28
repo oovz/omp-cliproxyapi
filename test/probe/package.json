@@ -1,0 +1,14 @@
+{
+  "name": "omp-cliproxyapi",
+  "version": "0.0.0-probe",
+  "private": true,
+  "type": "module",
+  "files": [
+    "index.ts"
+  ],
+  "omp": {
+    "extensions": [
+      "./index.ts"
+    ]
+  }
+}

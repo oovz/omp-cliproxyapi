@@ -3,5 +3,10 @@
     "id": "SMOKE",
     "title": "The extension loads in OMP beside a running CLIProxyAPI without contacting it",
     "platforms": "all"
+  },
+  {
+    "id": "SUBAGENTS",
+    "title": "Simultaneous subagents run on worker threads and reach the provider hooks",
+    "platforms": "all"
   }
 ]
