@@ -1,10 +1,9 @@
 import { discoverAuthStorage, type ProviderConfig } from "@oh-my-pi/pi-coding-agent";
-import type { RefreshResult } from "../catalog/refresh.ts";
 import { addressCandidates } from "../connection/address.ts";
-import { beginConnecting, connect } from "../connection/connect.ts";
+import { beginConnecting, connect, describeConnected } from "../connection/connect.ts";
 import type { AuthStorage } from "../connection/current.ts";
 import { parseKey } from "../connection/key.ts";
-import { explain, Refusal } from "../refusal.ts";
+import { Refusal } from "../refusal.ts";
 import { currentSession } from "../sessions.ts";
 import { connectionText } from "../text/connection.ts";
 
@@ -49,16 +48,11 @@ async function signIn(
     ...{ from, candidates, key, storage, signal },
     // OMP reports success even if the refresh after the sign-in fails, so the result is shown here.
     report(result, { root }) {
-      const text = describe(root, result);
+      const text = describeConnected(root, result);
       const session = currentSession();
       if (session?.hasUI) session.ui.notify(text, "error" in result ? "warning" : "info");
       else onProgress?.(text);
     },
   });
   return key;
-}
-
-function describe(root: string, result: RefreshResult): string {
-  if ("models" in result) return connectionText.connected(root, result.models);
-  return connectionText.connectedWithoutModels(root, explain(result.error));
 }

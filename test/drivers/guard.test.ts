@@ -78,6 +78,44 @@ test(
   TIMEOUT,
 );
 
+test(
+  "a WebSocket gets only the saved key and is not opened anywhere else after a redirect",
+  async () => {
+    await using bench = await startBench();
+    await using omp = await OmpProfile.create({
+      settings: { "providers.openaiResponsesWebsockets": true, "retry.enabled": false },
+    });
+    const { secondary } = bench.keys;
+    const headers = { Authorization: `Bearer ${secondary}`, "X-Api-Key": secondary, "x-kept": "1" };
+    const modelOverrides = { [MODEL]: { headers } };
+    const providers = { cliproxyapi: { modelOverrides } };
+    await omp.writeAgentFile("models.yml", JSON.stringify({ providers }));
+    await signIn(omp, bench);
+
+    for (const port of ["team", "main"]) {
+      bench.reset();
+      const to = `${bench.proxy.url(port)}/v1/moved`;
+      using redirected = bench.proxy.inject({ upgrade: true, times: 1, redirect: { status: 308, to } });
+      await using rpc = await omp.rpc(select);
+      expect(await rpc.prompt("Hello")).toMatchObject({
+        ...{ status: "error", error: expect.stringContaining("308") },
+      });
+      expect(redirected.fired).toBe(1);
+      const handshake = {
+        ...{ port: "main", upgrade: true, path: "/v1/responses" },
+        ...{ keys: { authorization: "primary" }, headers: expect.arrayContaining(["x-kept"]) },
+      };
+      expect(bench.proxy.requests).toMatchObject([handshake]);
+      expect(Object.keys(bench.proxy.requests[0]?.keys ?? {})).toEqual(["authorization"]);
+
+      // Control: the next message of the same session does open one.
+      expect(await rpc.prompt("Hello")).toMatchObject({ status: "completed", text: "OK" });
+      expect(bench.proxy.requests.slice(1)).toMatchObject([{ ...handshake, client: { status: 101 } }]);
+    }
+  },
+  TIMEOUT,
+);
+
 /** An answer after which OMP's adapter sends the same message again with another effort. */
 const rejection = (effort: string, instead: string) => ({
   status: 400,

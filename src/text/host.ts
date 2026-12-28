@@ -1,3 +1,6 @@
+/** As OMP names it under "Providers" in its settings. */
+export const WEBSOCKET_SETTING = '"OpenAI Responses WebSockets"';
+
 export const hostText = {
   untested: (current: string, tested: string) =>
     `OMP ${current} is untested with this version of omp-cliproxyapi. The latest tested version is ${tested}.`,

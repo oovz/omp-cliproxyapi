@@ -27,6 +27,32 @@ const ask = (model: string, init?: RequestInit, port = "main") =>
     { model, stream: true, instructions: INSTRUCTIONS, input: [{ role: "user", content: PROMPT }] },
     init,
   );
+/** Open a WebSocket for inference. */
+const openSocket = (port = "main") =>
+  new WebSocket(`${bench.proxy.url(port).replace("http", "ws")}/v1/responses`, {
+    headers: { authorization: `Bearer ${bench.keys.primary}` },
+  });
+/** Whether the handshake succeeds. */
+function opens(socket: WebSocket): Promise<boolean> {
+  const { promise, resolve } = Promise.withResolvers<boolean>();
+  socket.onopen = () => resolve(true);
+  socket.onclose = () => resolve(false);
+  return promise;
+}
+/** Ask over an open WebSocket and wait for the whole reply. */
+function askOver(socket: WebSocket, text = PROMPT) {
+  const { promise, resolve, reject } = Promise.withResolvers<{ type: string }[]>();
+  const events: { type: string }[] = [];
+  socket.onmessage = ({ data }) => {
+    const event: { type: string } = JSON.parse(String(data));
+    events.push(event);
+    if (event.type === "response.completed") resolve(events);
+  };
+  socket.onclose = () => reject(new Error(`WebSocket closed after ${events.at(-1)?.type}`));
+  const input = [{ type: "message", role: "user", content: [{ type: "input_text", text }] }];
+  socket.send(JSON.stringify({ type: "response.create", model: CODEX, reasoning: { effort: "low" }, input }));
+  return promise;
+}
 const only = <T>(items: T[]): T => {
   expect(items).toHaveLength(1);
   return items[0] as T;
@@ -126,30 +152,23 @@ describe("normal operation", () => {
     });
   });
 
-  test("a WebSocket conversation passes through to CLIProxyAPI", async () => {
-    bench.upstreams.codex.enqueue({ text: "over the socket" });
-    const url = `${bench.proxy.url("team").replace("http", "ws")}/v1/responses`;
-    const socket = new WebSocket(url, { headers: { authorization: `Bearer ${bench.keys.primary}` } });
-    // biome-ignore lint/suspicious/noExplicitAny: Responses events
-    const events: any[] = [];
-    await new Promise<void>((resolve, reject) => {
-      socket.onopen = () =>
-        socket.send(
-          JSON.stringify({
-            type: "response.create",
-            model: CODEX,
-            input: [{ type: "message", role: "user", content: [{ type: "input_text", text: PROMPT }] }],
-          }),
-        );
-      socket.onmessage = ({ data }) => {
-        events.push(JSON.parse(String(data)));
-        if (events.at(-1).type === "response.completed") resolve();
-      };
-      socket.onerror = () => reject(new Error("WebSocket failed"));
-      socket.onclose = () => reject(new Error(`WebSocket closed after ${events.at(-1)?.type}`));
-    });
+  test("a WebSocket conversation passes through to CLIProxyAPI, and its messages are counted", async () => {
+    // The second message needs the longer length field of a frame, and arrives in several pieces.
+    const long = PROMPT.repeat(20_000);
+    bench.upstreams.codex.enqueue({ text: "over the socket" }, { text: long });
+    const socket = openSocket("team");
+    expect(await opens(socket)).toBe(true);
+    expect(deltaText(await askOver(socket))).toBe("over the socket");
+    expect(deltaText(await askOver(socket, long))).toBe(long);
     socket.close();
-    expect(deltaText(events)).toBe("over the socket");
+    const sent = { type: "response.create", body: { model: CODEX, effort: "low" } };
+    expect(bench.proxy.requests[0]?.messages).toMatchObject({
+      sent: [
+        { ...sent, probe: { prompts: 1 } },
+        { ...sent, probe: { prompts: 20_000 } },
+      ],
+      received: { "response.output_text.delta": 4, "response.completed": 2 },
+    });
     expect(only(bench.proxy.requests)).toMatchObject({
       upgrade: true,
       path: "/team/v1/v1/responses",
@@ -374,6 +393,52 @@ describe("observing proxy", () => {
       action: "delay",
       request: bench.proxy.requests[0]?.id,
     });
+  });
+
+  test("handshakes have their own injections", async () => {
+    // Neither one touches the other kind of request.
+    const post = bench.proxy.inject({ path: "/v1/responses", respond: { status: 503 } });
+    const upgrade = { path: "/v1/responses", upgrade: true, times: 1 };
+    for (const [injection, client, cpa] of [
+      [{ respond: { status: 403 } }, { status: 403, outcome: "complete" }, null],
+      [{ redirect: { to: bench.proxy.url("team") } }, { status: 307, outcome: "complete" }, null],
+      [{ cut: "before-headers" }, { status: null, outcome: "cut" }, { status: 101 }],
+    ] as const) {
+      const injected = bench.proxy.inject({ ...upgrade, ...injection });
+      expect(await opens(openSocket())).toBe(false);
+      expect(injected.fired).toBe(1);
+      expect(bench.proxy.requests.at(-1)).toMatchObject({ upgrade: true, messages: null, client });
+      if (cpa) expect(bench.proxy.requests.at(-1)?.cpa).toMatchObject(cpa);
+      else expect(bench.proxy.requests.at(-1)?.cpa).toBeNull();
+    }
+    expect(bench.proxy.injections.map(({ action, detail }) => `${action} ${detail}`)).toEqual([
+      "respond 403",
+      "redirect 307 to /team/v1",
+      "cut before-headers",
+    ]);
+
+    // A WebSocket that breaks right after it opened.
+    bench.proxy.inject({ ...upgrade, cut: "after-headers" });
+    const broken = openSocket();
+    expect(await opens(broken)).toBe(true);
+    const closed = Promise.withResolvers<void>();
+    broken.onclose = () => closed.resolve();
+    await closed.promise;
+
+    const gate = Promise.withResolvers<void>();
+    bench.proxy.inject({ ...upgrade, delay: gate.promise, headers: { "x-injected": "yes" } });
+    const held = openSocket();
+    const opened = opens(held);
+    expect(await pending(opened)).toBe(true);
+    expect(bench.proxy.requests.at(-1)?.cpa).toBeNull();
+    gate.resolve();
+    expect(await opened).toBe(true);
+    expect((await askOver(held)).at(-1)?.type).toBe("response.completed");
+    held.close();
+
+    expect(post.fired).toBe(0);
+    expect((await ask(CODEX)).status).toBe(503);
+    expect(() => bench.proxy.inject({ upgrade: true, rewrite: (body) => body })).toThrow();
   });
 
   test("the client side breaks before or after the response headers", async () => {

@@ -79,6 +79,9 @@ export interface RequestRecord {
   probe: Record<string, Fact>;
 }
 
+/** What is kept of one message of a WebSocket. */
+export type MessageFacts = Pick<RequestRecord, "path" | "body" | "probe">;
+
 type Json = Record<string, unknown>;
 
 const isObject = (value: unknown): value is Json =>
@@ -236,7 +239,7 @@ export class Recorder {
   }
 
   /** Reads the facts of a body into the record and returns the parsed body for immediate use. */
-  readBody(record: RequestRecord, raw: Buffer): unknown {
+  readBody(record: MessageFacts, raw: Buffer): unknown {
     let body: unknown;
     try {
       body = JSON.parse(raw.toString("utf8"));

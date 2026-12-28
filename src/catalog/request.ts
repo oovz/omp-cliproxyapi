@@ -31,6 +31,13 @@ class CatalogRefusal extends Refusal {
   }
 }
 
+/** Only the list of owners is missing, which is needed for routing by owner. */
+export class OwnersMissing extends Refusal {
+  constructor(readonly reason: string) {
+    super(catalogText.noOwners(reason));
+  }
+}
+
 export const isKeyRejection = (error: unknown) =>
   error instanceof CatalogRefusal && error.outcome === "key-rejected";
 export const isNotFound = (error: unknown) =>
@@ -71,7 +78,7 @@ async function ownershipCatalog(root: string, request: RequestList): Promise<Cat
   } catch (error) {
     if (!(error instanceof Refusal) || isKeyRejection(error)) throw error;
     // Without its outcome, because a missing list of owners does not mean that the address is wrong.
-    throw new Refusal(catalogText.noOwners(error.message));
+    throw new OwnersMissing(error.message);
   }
 }
 

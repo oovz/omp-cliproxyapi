@@ -9,6 +9,7 @@ import { modelListStatus } from "./model-list.ts";
 import { protocolStatus } from "./protocol.ts";
 import { realModelStatus } from "./real-model.ts";
 import { routingStatus } from "./routing.ts";
+import { transportStatus } from "./transport.ts";
 
 /**
  * Lines about one subject. Reads only what is already known: showing the status sends no request.
@@ -24,6 +25,7 @@ const ITEMS: readonly StatusItem[] = [
   routingStatus,
   protocolStatus,
   realModelStatus,
+  transportStatus,
   // What OMP does with the current model
   limitsStatus,
   instructionsStatus,
