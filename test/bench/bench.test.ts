@@ -294,8 +294,8 @@ describe("web search", () => {
     for (const part of [PAGE.title, PAGE.url]) expect(answer).toContain(part);
     // Gemini streams the text in two parts.
     expect(answer).toContain(TEXT.slice(TEXT.length / 2));
-    for (const { requests } of [bench.proxy, bench.upstreams[kind]]) {
-      expect(only(requests).body?.tools.map(({ type }) => type)).toContain(tool);
+    for (const { body } of [only(bench.proxy.requests), only(bench.upstreams[kind].requests)]) {
+      expect(body?.tools.map(({ type }) => type)).toContain(tool);
     }
   });
 });
