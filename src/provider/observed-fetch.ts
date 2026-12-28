@@ -1,0 +1,30 @@
+import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
+import { classify, type Outcome } from "../http/outcomes.ts";
+import { announced, notify } from "../notices.ts";
+import { requestText } from "../text/request.ts";
+
+/** Answers that need an explanation besides the error that OMP shows. The others speak for themselves. */
+const EXPLANATIONS: Partial<Record<Outcome, string>> = {
+  "key-rejected": requestText.keyRejected,
+};
+
+/**
+ * Tell the user what an inference request ran into. It only looks: every answer goes to OMP's adapter as it
+ * is, because OMP decides from status, text and headers whether to wait, repeat or use a fallback model.
+ */
+export function observedFetch(fetch: FetchImpl): FetchImpl {
+  return async (input, init) => {
+    let response: Response;
+    try {
+      response = await fetch(input, init);
+    } catch (error) {
+      throw announced(error);
+    }
+    if (!response.ok) {
+      const outcome = classify({ status: response.status, body: await response.clone().text() });
+      const explanation = EXPLANATIONS[outcome];
+      if (explanation) notify(explanation);
+    }
+    return response;
+  };
+}

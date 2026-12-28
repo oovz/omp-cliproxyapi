@@ -98,7 +98,12 @@ test.each([
   [301, "", "redirected"],
   [308, "", "redirected"],
   [404, "", "not-found"],
+  [408, "", "failed"],
+  [418, "", "failed"],
   [429, "", "failed"],
+  [503, "", "failed"],
+  [529, "", "failed"],
+  [599, "", "failed"],
   [500, '{"error":"Invalid API key"}', "failed"],
 ] as const)("HTTP %i with %j means %s", (status, body, outcome) => {
   expect(classify({ status, body })).toBe(outcome);

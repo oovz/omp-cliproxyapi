@@ -4,8 +4,11 @@ import type { RoutingMode } from "../connection/current.ts";
 import { profileFile, replaceFile } from "../profile/files.ts";
 import { areFlags, type Flags } from "./flags.ts";
 
-/** By full model ID, what must be known to send a request to the model. */
-export type SnapshotRows = Record<string, { api: string } & Flags>;
+/** What must be known to send a request to a model. */
+export type SnapshotRow = { api: string } & Flags;
+
+/** By full model ID. */
+export type SnapshotRows = Record<string, SnapshotRow>;
 
 /** The result of the last successful refresh. Without it nothing is sent, whatever OMP has in its own cache. */
 export interface Snapshot {

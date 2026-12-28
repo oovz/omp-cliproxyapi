@@ -1,0 +1,64 @@
+import { expect, test } from "bun:test";
+import { startBench } from "../bench/index.ts";
+import { CONFIG, SNAPSHOT, signIn } from "../scenarios/support.ts";
+import { OmpProfile } from "./profile.ts";
+import type { RpcTurn } from "./rpc.ts";
+
+// What the extension refuses to send, in the released OMP with its usual settings, which repeat failed
+// requests. The conditions themselves are covered by the unit tests.
+
+const MODEL = "gpt-5.5";
+
+const notices = ({ frames }: RpcTurn) =>
+  frames.filter(({ method }) => method === "notify").map(({ message }) => message);
+
+test("a refused message is not repeated, and the user gets the reason as an error and as a notice", async () => {
+  await using bench = await startBench({
+    channels: [{ kind: "codex", models: [{ name: MODEL, alias: MODEL }] }],
+  });
+  await using omp = await OmpProfile.create({ settings: { "providers.webKeyless": false } });
+  await signIn(omp, bench);
+  await using rpc = await omp.rpc({ args: ["--model", `cliproxyapi/${MODEL}`] });
+  expect(await rpc.prompt("Hello")).toMatchObject({ status: "completed", text: "OK" });
+
+  const saved = {
+    [CONFIG]: (await omp.readAgentFile(CONFIG)) ?? "",
+    [SNAPSHOT]: (await omp.readAgentFile(SNAPSHOT)) ?? "",
+  };
+  const row = { api: "openai-completions", websockets: false, grammarTools: false };
+  for (const [file, change, reason] of [
+    [CONFIG, { baseUrl: bench.proxy.url("team") }, "Run /login or /cpa key"],
+    [SNAPSHOT, { digest: "another connection" }, "There is no CLIProxyAPI model list"],
+    [SNAPSHOT, { rows: {} }, "does not contain this model"],
+    [SNAPSHOT, { rows: { [MODEL]: row } }, "gives this model another protocol"],
+  ] as const) {
+    bench.reset();
+    await omp.writeAgentFile(file, JSON.stringify({ ...JSON.parse(saved[file]), ...change }));
+    const turn = await rpc.prompt("Hello");
+    expect(turn).toMatchObject({ status: "error", error: expect.stringContaining(reason) });
+    expect(notices(turn)).toEqual([turn.error]);
+    expect(turn.frames.filter(({ type }) => type.startsWith("auto_retry"))).toEqual([]);
+    expect(bench.proxy.requests).toEqual([]);
+    await omp.writeAgentFile(file, saved[file]);
+  }
+
+  // The same session goes on as soon as the state is right again. A search is refused by itself.
+  bench.reset();
+  bench.upstreams.codex.enqueue({ tools: [{ name: "web_search", arguments: { query: "anything" } }] });
+  const turn = await rpc.prompt("Search");
+  expect(turn).toMatchObject({ status: "completed", text: "OK" });
+  const refusal = expect.stringContaining("cannot search the web through CLIProxyAPI");
+  expect(notices(turn)).toEqual([refusal]);
+  expect(turn.frames.filter(({ type }) => type === "tool_execution_end")).toMatchObject([
+    { toolName: "web_search", result: { content: [{ type: "text", text: refusal }] } },
+  ]);
+  expect(bench.proxy.requests).toHaveLength(2);
+
+  // Control: this OMP does repeat a failure that may pass.
+  bench.reset();
+  bench.upstreams.codex.enqueue({ status: 503 });
+  const repeated = await rpc.prompt("Hello");
+  expect(repeated).toMatchObject({ status: "completed", text: "OK" });
+  expect(repeated.frames.filter(({ type }) => type === "auto_retry_start")).toHaveLength(1);
+  expect(bench.proxy.requests).toHaveLength(2);
+}, 120_000);

@@ -98,6 +98,9 @@ export function textDeltas(text: string): string[] {
   return [text.slice(0, middle), text.slice(middle)].filter((part) => part !== "");
 }
 
+/** An empty reply must also count as empty: clients treat one that used tokens as a model that only thought. */
+export const outputTokens = ({ text, tools }: Content): number => (text === "" && tools.length === 0 ? 0 : 7);
+
 const defaultResponder: Responder = () => ({});
 
 export async function startUpstream(protocol: Protocol, recorder: Recorder): Promise<Upstream> {

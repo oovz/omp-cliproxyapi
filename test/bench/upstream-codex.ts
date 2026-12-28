@@ -1,4 +1,4 @@
-import { type Content, type Frame, nextId, type Protocol, textDeltas } from "./upstream.ts";
+import { type Content, type Frame, nextId, outputTokens, type Protocol, textDeltas } from "./upstream.ts";
 
 /**
  * The Codex channel posts to `<base>/responses` and always reads a stream, even when its own client does
@@ -66,12 +66,13 @@ function stream({ model, text, tools }: Content): Frame[] {
     output.push(done);
   }
 
+  const written = outputTokens({ model, text, tools });
   const usage = {
     input_tokens: 11,
     input_tokens_details: { cached_tokens: 0 },
-    output_tokens: 7,
+    output_tokens: written,
     output_tokens_details: { reasoning_tokens: 0 },
-    total_tokens: 18,
+    total_tokens: 11 + written,
   };
   send("response.completed", { response: { ...response, status: "completed", output, usage } });
   return frames;

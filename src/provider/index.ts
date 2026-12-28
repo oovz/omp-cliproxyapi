@@ -1,8 +1,10 @@
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { discoverModels } from "../catalog/refresh.ts";
 import { PLACEHOLDER_BASE_URL, PROVIDER_ID, PROVIDER_NAME } from "../identity.ts";
+import { generateImage } from "./generate-image.ts";
 import { login } from "./login.ts";
 import { stream } from "./stream.ts";
+import { webSearch } from "./web-search.ts";
 
 export function registerProvider(pi: ExtensionAPI): void {
   pi.registerProvider(PROVIDER_ID, {
@@ -13,5 +15,7 @@ export function registerProvider(pi: ExtensionAPI): void {
     oauth: { name: PROVIDER_NAME, login },
     fetchDynamicModels: discoverModels,
     stream,
+    webSearch,
+    generateImage,
   });
 }

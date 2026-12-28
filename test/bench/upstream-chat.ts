@@ -1,6 +1,9 @@
-import { type Content, type Frame, nextId, type Protocol, textDeltas } from "./upstream.ts";
+import { type Content, type Frame, nextId, outputTokens, type Protocol, textDeltas } from "./upstream.ts";
 
-const usage = { prompt_tokens: 11, completion_tokens: 7, total_tokens: 18 };
+const usage = (content: Content) => {
+  const written = outputTokens(content);
+  return { prompt_tokens: 11, completion_tokens: written, total_tokens: 11 + written };
+};
 
 /** Chat has no freeform tools, so CLIProxyAPI declares them as functions with a single `input` argument. */
 const functionCall = (tool: Content["tools"][number]) => ({
@@ -42,7 +45,7 @@ function stream({ model, text, tools }: Content): Frame[] {
   const reason = tools.length > 0 ? "tool_calls" : "stop";
   send({ choices: [{ index: 0, delta: {}, finish_reason: reason }] });
   // The Chat channel always asks for usage, which arrives in a chunk of its own.
-  send({ choices: [], usage });
+  send({ choices: [], usage: usage({ model, text, tools }) });
   frames.push({ data: "data: [DONE]\n\n" });
   return frames;
 }
@@ -58,7 +61,7 @@ function whole({ model, text, tools }: Content): unknown {
     ...header(model),
     object: "chat.completion",
     choices: [{ index: 0, message, finish_reason: reason }],
-    usage,
+    usage: usage({ model, text, tools }),
   };
 }
 
