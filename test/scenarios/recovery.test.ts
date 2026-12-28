@@ -5,19 +5,25 @@ import { join } from "node:path";
 import { type Bench, startBench } from "../bench/index.ts";
 import { ENHANCED_CATALOG } from "../bench/proxy.ts";
 import { temporaryDirectory, writePlugin } from "../drivers/fixtures.ts";
-import type { OmpProfile, RpcFrame, TuiSession } from "../drivers/index.ts";
+import type { OmpProfile, TuiSession } from "../drivers/index.ts";
 import type { LaunchOptions } from "../drivers/profile.ts";
 import { scenario } from "../runner/scenario.ts";
-import { activeLogins, CONFIG, oldExtension, ompLogin, SNAPSHOT, signIn, wrapped } from "./support.ts";
+import {
+  activeLogins,
+  CONFIG,
+  notices,
+  oldExtension,
+  ompLogin,
+  SNAPSHOT,
+  signIn,
+  wrapped,
+} from "./support.ts";
 
 const MODEL = ["--model", "cliproxyapi/acme/coder"];
 /** Time for anything OMP or the extension might still send after a start. */
 const SETTLE_MS = 2_000;
 /** What OMP adds to a prompt for the user's answer. It is only there while the question is open. */
 const KEY_QUESTION = /API key for[\s\S]*to submit/;
-
-const notices = (frames: RpcFrame[]) =>
-  frames.filter(({ method }) => method === "notify").map(({ message }) => String(message));
 
 /** Start OMP and talk. The connection cannot be used, and the user is told why before and after trying. */
 async function expectStopped(omp: OmpProfile, bench: Bench, reason: string, launch: LaunchOptions = {}) {
