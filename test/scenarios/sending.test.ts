@@ -2,7 +2,7 @@ import { expect } from "bun:test";
 import { type Bench, startBench } from "../bench/index.ts";
 import { ENHANCED_CATALOG } from "../bench/proxy.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
-import { PROTOCOL_CASES, type ProtocolCase } from "./protocol-cases.ts";
+import { PROTOCOL_CASES, type ProtocolCase, pathOf } from "./protocol-cases.ts";
 import { CONFIG, signIn } from "./support.ts";
 
 /** OMP starts work of its own after a reply. Whatever it sends would arrive within this time. */
@@ -18,7 +18,8 @@ async function start(s: Scenario, { channel, model, owners }: ProtocolCase, sett
 const posts = (bench: Bench) => bench.proxy.requests.filter(({ method }) => method === "POST");
 
 for (const protocol of PROTOCOL_CASES) {
-  const { name, channel, path } = protocol;
+  const { name, channel, model } = protocol;
+  const path = pathOf(protocol, model);
   const upstream = (bench: Bench) => bench.upstreams[channel.kind];
 
   // A tool call is on its way in every reply that breaks off, so OMP has something it must not run.

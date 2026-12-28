@@ -146,10 +146,44 @@ function claudeTurns(body: Json, labels: Labels): Turn[] {
   return [...system, ...messages];
 }
 
+const GEMINI_PATH = /\/models\/(.+):streamGenerateContent$/;
+
+/** A result has the ID of its call only for models that OMP knows to accept one, so names link the two. */
+function geminiTurns(body: Json, labels: Labels): Turn[] {
+  const system = isObject(body.systemInstruction) ? objects(body.systemInstruction.parts) : [];
+  const instructions = system.map((part) => ({
+    ...{ kind: "message", role: "system" },
+    instructions: labels.of("instructions", contentText([part])),
+  }));
+  const turns = objects(body.contents).flatMap((content) =>
+    objects(content.parts).map((part): Turn => {
+      for (const [field, kind] of [
+        ["functionCall", "tool_call"],
+        ["functionResponse", "tool_result"],
+      ] as const) {
+        const value = part[field];
+        if (isObject(value)) {
+          return { kind, call: labels.of("call", text(value.id) ?? text(value.name) ?? "") };
+        }
+      }
+      return { kind: "message", role: text(content.role) ?? "" };
+    }),
+  );
+  return [...instructions, ...turns];
+}
+
+function geminiEffort({ generationConfig }: Json): unknown {
+  const config = isObject(generationConfig) ? generationConfig.thinkingConfig : undefined;
+  const level = isObject(config) ? config.thinkingLevel : undefined;
+  return typeof level === "string" ? level.toLowerCase() : undefined;
+}
+
 interface Reader {
   path: RegExp;
   turns(body: Json, labels: Labels): Turn[];
   effort(body: Json): unknown;
+  /** Where the path and not the body names the model. */
+  model?(path: string): string | undefined;
 }
 
 /** One entry per protocol. Requests that match none still get the protocol-independent facts. */
@@ -165,23 +199,40 @@ const READERS: Reader[] = [
     turns: claudeTurns,
     effort: (body) => isObject(body.output_config) && body.output_config.effort,
   },
+  {
+    path: GEMINI_PATH,
+    turns: geminiTurns,
+    effort: geminiEffort,
+    model: (path) => GEMINI_PATH.exec(path)?.[1],
+  },
 ];
 
-function readBody(path: string, body: Json, labels: Labels): BodyFacts {
-  const reader = READERS.find((candidate) => candidate.path.test(path.replace(/\?.*$/, "")));
+/** Gemini groups the declarations of several functions into one tool. */
+function declaredTools(body: Json): BodyFacts["tools"] {
+  return objects(body.tools).flatMap((tool) => {
+    if (Array.isArray(tool.functionDeclarations)) {
+      return objects(tool.functionDeclarations).map(({ name }) => ({ type: "function", name: text(name) }));
+    }
+    return {
+      type: text(tool.type) ?? "",
+      name: text(tool.name) ?? (isObject(tool.function) ? text(tool.function.name) : null),
+    };
+  });
+}
+
+function readBody(pathAndQuery: string, body: Json, labels: Labels): BodyFacts {
+  const path = pathAndQuery.replace(/\?.*$/, "");
+  const reader = READERS.find((candidate) => candidate.path.test(path));
   const instructions = text(body.instructions);
   const cacheKey = text(body.prompt_cache_key);
   return {
-    model: text(body.model),
+    model: text(body.model) ?? reader?.model?.(path) ?? null,
     stream: typeof body.stream === "boolean" ? body.stream : null,
     effort: text(reader?.effort(body)),
     fields: Object.entries(body).flatMap(([name, value]) =>
       isObject(value) ? [name, ...Object.keys(value).map((child) => `${name}.${child}`)] : [name],
     ),
-    tools: objects(body.tools).map((tool) => ({
-      type: text(tool.type) ?? "",
-      name: text(tool.name) ?? (isObject(tool.function) ? text(tool.function.name) : null),
-    })),
+    tools: declaredTools(body),
     turns: reader?.turns(body, labels) ?? [],
     instructions: instructions === null ? null : labels.of("instructions", instructions),
     cacheKey: cacheKey === null ? null : labels.of("cache", cacheKey),

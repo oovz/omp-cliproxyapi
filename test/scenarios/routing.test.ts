@@ -2,7 +2,7 @@ import { expect } from "bun:test";
 import { type Channel, startBench } from "../bench/index.ts";
 import { OWNERSHIP_CATALOG } from "../bench/proxy.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
-import { PROTOCOL_CASES } from "./protocol-cases.ts";
+import { PROTOCOL_CASES, pathOf } from "./protocol-cases.ts";
 import { CONFIG, signIn } from "./support.ts";
 
 interface Owned {
@@ -51,7 +51,8 @@ async function route(s: Scenario, channels: Channel[], rewrite: (list: Owned[]) 
   return bench.proxy.requests.map(({ body, path }) => [body?.model, path]);
 }
 
-for (const { name, owners, path } of PROTOCOL_CASES) {
+for (const protocol of PROTOCOL_CASES) {
+  const { name, owners } = protocol;
   if (owners.length === 0) continue;
   scenario(`R2/${name}`, `models of ${owners.join(" and ")} use a protocol of their own`, async (s) => {
     const channels = owners.map((owner) => ownedBy(owner, `team/${owner}/model`, `${owner}-model`));
@@ -61,10 +62,9 @@ for (const { name, owners, path } of PROTOCOL_CASES) {
       return [{ id: "team/unlisted", owned_by: "openai" }, ...list.toReversed()];
     });
     expect(routes).toEqual(
-      owners.flatMap((owner) => [
-        [`team/${owner}/model`, path],
-        [`${owner}-model`, path],
-      ]),
+      owners
+        .flatMap((owner) => [`team/${owner}/model`, `${owner}-model`])
+        .map((model) => [model, pathOf(protocol, model)]),
     );
   });
 }

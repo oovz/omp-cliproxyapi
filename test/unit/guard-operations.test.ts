@@ -14,6 +14,7 @@ import { PLACEHOLDER_BASE_URL, PROVIDER_ID } from "../../src/identity.ts";
 import { createBinding } from "../../src/profile/binding.ts";
 import { providerConflict } from "../../src/profile/models-file.ts";
 import { chat } from "../../src/protocols/chat.ts";
+import { gemini } from "../../src/protocols/gemini.ts";
 import { messages } from "../../src/protocols/messages.ts";
 import type { Protocol } from "../../src/protocols/protocol.ts";
 import { responses } from "../../src/protocols/responses.ts";
@@ -37,6 +38,7 @@ import {
 const MODEL = "team/coder";
 const CHAT_MODEL = "team/writer";
 const CLAUDE_MODEL = "team/thinker";
+const GEMINI_MODEL = "team/gem";
 const SOCKET_MODEL = "team/socket";
 const EFFORTS = { supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }] };
 const LIST = JSON.stringify({ models: [{ slug: MODEL, visibility: "list", ...EFFORTS }] });
@@ -74,12 +76,18 @@ const CLAUDE_REPLY = claudeProtocol
 /** What a message gets if it does not ask for Responses. */
 const REPLIES = { "/chat/completions": CHAT_REPLY, "/messages?beta=true": CLAUDE_REPLY };
 
+const GEMINI_REPLY = `data: ${JSON.stringify({
+  candidates: [{ content: { role: "model", parts: [{ text: "OK" }] }, finishReason: "STOP" }],
+})}\n\n`;
+const GEMINI_CONTINUES = GEMINI_REPLY.replace('"STOP"', '"CONTINUATION","continuationToken":"token-1"');
+
 /** What a real service would answer, so that a request in the wrong place succeeds instead of failing. */
 function succeed({ method, url = "" }: IncomingMessage, response: ServerResponse | Handshake) {
   if (response instanceof Handshake) return response.accept(() => REPLY_EVENTS);
   const message = method === "POST";
   response.writeHead(200, { "content-type": message ? "text/event-stream" : "application/json" });
-  if (message) response.end(Object.entries(REPLIES).find(([path]) => url.endsWith(path))?.[1] ?? REPLY);
+  if (message && url.includes("/v1beta/")) response.end(GEMINI_REPLY);
+  else if (message) response.end(Object.entries(REPLIES).find(([path]) => url.endsWith(path))?.[1] ?? REPLY);
   else response.end(url.includes("client_version") ? LIST : OWNERS);
 }
 
@@ -120,6 +128,7 @@ function save(baseUrl: string, key: string) {
       [MODEL]: { api: "openai-responses", ...flags },
       [CHAT_MODEL]: { api: "openai-completions", ...flags },
       [CLAUDE_MODEL]: { api: "anthropic-messages", ...flags },
+      [GEMINI_MODEL]: { api: "google-generative-ai", ...flags },
       [SOCKET_MODEL]: { api: "openai-responses", ...flags, websockets: true },
     },
   });
@@ -134,6 +143,10 @@ interface Operation {
   upgrade?: true;
   /** Makes OMP's adapter send a corrected request for the same message, if the usual reason does not. */
   rejection?: string;
+  /** The same for an adapter that corrects nothing: a reply that it asks the rest of. */
+  continues?: string;
+  /** Where the key is, if it is not in the usual header. */
+  keys?: Record<string, string>;
   /** Rejects with what the user is told if it fails. */
   run(key?: string): Promise<unknown>;
 }
@@ -235,6 +248,10 @@ const MESSAGES = {
   "a Messages message": messageTo(CLAUDE_MODEL, messages, "/v1/messages?beta=true", {
     rejection: "cache_control: Extra inputs are not permitted",
   }),
+  "a Gemini message": {
+    ...messageTo(GEMINI_MODEL, gemini, "/v1beta/models/team/gem:streamGenerateContent?alt=sse"),
+    ...{ keys: { "x-goog-api-key": KEY }, continues: GEMINI_CONTINUES },
+  },
   "a message over a WebSocket": messageTo(SOCKET_MODEL, responses, "/v1/responses", { upgrade: true }),
 };
 const REFRESHES = { "a refresh": refresh, "a refresh with routing by owner": byOwner(refresh) };
@@ -256,11 +273,10 @@ const failure = (work: Promise<unknown>): Promise<Error> =>
     (error) => error,
   );
 
-const withKey = (path: string): Arrival => ({ path, keys: { authorization: `Bearer ${KEY}` } });
 /** Requests of one operation can arrive in any order. */
 const arrived = ({ arrivals }: Receiver) => arrivals.toSorted((a, b) => (a.path < b.path ? -1 : 1));
-const expected = ({ paths, upgrade }: Operation) =>
-  paths.map((path) => ({ ...withKey(`/team${path}`), ...(upgrade && { upgrade }) }));
+const expected = ({ paths, upgrade, keys = { authorization: `Bearer ${KEY}` } }: Operation) =>
+  paths.map((path): Arrival => ({ path: `/team${path}`, keys, ...(upgrade && { upgrade }) }));
 const settings = (change: object) => profile.write(CONFIG, { ...profile.json(CONFIG), ...change });
 
 const DESTINATIONS: [string, () => Receiver, string][] = [
@@ -350,7 +366,7 @@ test("without a key nothing is sent", async () => {
  * `meanwhile` runs between the first request of a message and the answer that asks for a second one. After a
  * handshake that is the same message without a WebSocket.
  */
-function rejectOnce({ rejection }: Operation, meanwhile: () => void) {
+function rejectOnce({ rejection, continues }: Operation, meanwhile: () => void) {
   const message = rejection ?? 'level "high" not supported, valid levels: low';
   const body = JSON.stringify({ error: { message, type: "invalid_request_error" } });
   let rejected = false;
@@ -359,6 +375,7 @@ function rejectOnce({ rejection }: Operation, meanwhile: () => void) {
     rejected = true;
     meanwhile();
     if (response instanceof Handshake) response.writeHead(405).end();
+    else if (continues) response.writeHead(200, { "content-type": "text/event-stream" }).end(continues);
     else response.writeHead(400, { "content-type": "application/json" }).end(body);
   };
 }
@@ -411,7 +428,7 @@ for (const [name, operation] of Object.entries(SWITCHES)) {
 }
 
 for (const [name, operation] of Object.entries(MESSAGES)) {
-  test(`control: ${name} whose first request is rejected sends a second one`, async () => {
+  test(`control: ${name} whose first answer asks for a second request sends it`, async () => {
     rejectOnce(operation, () => {});
     await operation.run(KEY);
     expect(service.arrivals).toEqual([
@@ -431,6 +448,8 @@ for (const [name, operation] of Object.entries(MESSAGES)) {
       expect(service.arrivals).toEqual(expected(operation));
       expect(other.arrivals).toEqual([]);
     },
+    // OMP's Gemini adapter waits 3.5 seconds in total before it gives up.
+    15_000,
   );
 }
 

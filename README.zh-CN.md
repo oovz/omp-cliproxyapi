@@ -46,6 +46,8 @@ providers:
 | `cost`                        | 每百万 token 的价格，单位为美元。OMP 用它估算费用。                                                                        |
 | `compat.uncachedInstructions` | `true` 表示以 developer 消息发送系统指令，`false` 表示放在 `instructions` 字段中发送。只对默认协议 OpenAI Responses 有效。 |
 
+使用 Google Gemini 时，只写 `maxTokens` 即可设置输出上限。只有上限恰好为 16,384 token 时，才需要同时设置 `omitMaxOutputTokens: false`，因为 OMP 用这个数字表示上限未知。
+
 模型 ID 可以使用通配符 `*`，例如 `team/*`。完整 ID 对应的设置优先。
 
 这些设置只改变 OMP 的行为，不会提高上游服务的限额，也不会让模型支持图像。

@@ -2,7 +2,7 @@ import type { ProviderModelConfig } from "@oh-my-pi/pi-coding-agent";
 import { chat } from "../protocols/chat.ts";
 import { gemini } from "../protocols/gemini.ts";
 import { messages } from "../protocols/messages.ts";
-import type { Protocol } from "../protocols/protocol.ts";
+import { type Protocol, UNKNOWN_MAX_TOKENS } from "../protocols/protocol.ts";
 import { responses } from "../protocols/responses.ts";
 import { type Announced, positiveInteger, validAnnounced } from "./announced.ts";
 import { readFlags } from "./flags.ts";
@@ -15,8 +15,6 @@ export const PROTOCOLS: readonly Protocol[] = [responses, chat, messages, gemini
 export type ModelRow = ProviderModelConfig & { supportsTools: boolean };
 
 const DEFAULT_CONTEXT_WINDOW = 128_000;
-/** Stands in for an unknown output limit. Requests leave it out wherever the protocol allows that. */
-export const UNKNOWN_MAX_TOKENS = 16_384;
 
 /** Models to show, and what to remember about them for sending. */
 export function describeCatalogs({ enhanced, ownership }: Catalogs): {

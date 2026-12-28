@@ -4,6 +4,7 @@ import { type Announced, validAnnounced } from "../catalog/announced.ts";
 import { PROTOCOLS } from "../catalog/models.ts";
 import { currentSnapshot } from "../catalog/snapshot.ts";
 import { PROVIDER_ID } from "../identity.ts";
+import { gemini, leavesOutLimit } from "../protocols/gemini.ts";
 import { realModelId } from "../protocols/merged-models.ts";
 import { statusText } from "../text/status.ts";
 import type { StatusItem } from "./index.ts";
@@ -53,7 +54,9 @@ function announcedFor(id: string): Announced {
   return validAnnounced((Object.hasOwn(rows, id) && rows[id]?.announced) || {});
 }
 
-function isLimitSent({ api, omitMaxOutputTokens }: Model): boolean {
+function isLimitSent(model: Model): boolean {
+  const { api, maxTokens, omitMaxOutputTokens } = model;
+  if (api === gemini.api) return !leavesOutLimit(model, maxTokens);
   return (
     !omitMaxOutputTokens || PROTOCOLS.find((protocol) => protocol.api === api)?.requiresMaxTokens === true
   );

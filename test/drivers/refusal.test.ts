@@ -118,6 +118,40 @@ test("a Messages request stopped halfway names the reason and is not repeated", 
   expect(bench.proxy.requests).toMatchObject([{ port: "main", client: { status: 400 } }]);
 }, 120_000);
 
+// OMP's Gemini adapter asks for the rest of a reply several times, whatever the error was.
+test("a Gemini reply stopped between two parts names the reason once and is not repeated", async () => {
+  const model = "acme/gem";
+  await using bench = await startBench({
+    channels: [{ kind: "gemini", models: [{ name: "gemini-test", alias: model }] }],
+  });
+  await using omp = await OmpProfile.create();
+  await omp.writeAgentFile(CONFIG, JSON.stringify({ routeByModelFamily: true }));
+  await signIn(omp, bench);
+  const saved = JSON.parse((await omp.readAgentFile(CONFIG)) ?? "");
+  await using rpc = await omp.rpc({ args: ["--model", `cliproxyapi/${model}`] });
+  const candidate = { finishReason: "CONTINUATION", continuationToken: "token-1" };
+  const event = { after: "text" as const, body: { candidates: [candidate] } };
+  const { gemini } = bench.upstreams;
+
+  bench.reset();
+  gemini.enqueue({ text: "First, ", event }, { text: "second" });
+  expect(await rpc.prompt("Hello")).toMatchObject({ status: "completed", text: "First, second" });
+  expect(bench.proxy.requests).toHaveLength(2);
+
+  bench.reset();
+  const release = Promise.withResolvers<void>();
+  gemini.enqueue({ text: "First, ", stall: { after: "text", until: release.promise }, event });
+  const pending = rpc.prompt("Hello");
+  while (!gemini.requests[0]?.faults.includes("stall:text")) await Bun.sleep(20);
+  await omp.writeAgentFile(CONFIG, JSON.stringify({ ...saved, baseUrl: bench.proxy.url("team") }));
+  release.resolve();
+  const turn = await pending;
+  expect(turn).toMatchObject({ status: "error", error: expect.stringContaining("Run /login or /cpa key") });
+  expect(notices(turn)).toEqual([turn.error]);
+  expect(turn.frames.filter(({ type }) => type.startsWith("auto_retry"))).toEqual([]);
+  expect(bench.proxy.requests).toMatchObject([{ port: "main", client: { status: 200 } }]);
+}, 120_000);
+
 test("a model whose ID is replaced in the OMP model settings is refused, and other models still work", async () => {
   await using bench = await startBench();
   await using omp = await OmpProfile.create();

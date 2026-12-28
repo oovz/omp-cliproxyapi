@@ -4,7 +4,7 @@ import { ENHANCED_CATALOG } from "../bench/proxy.ts";
 import type { Fact } from "../bench/record.ts";
 import type { RpcSession } from "../drivers/index.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
-import { PROTOCOL_CASES, type ProtocolCase } from "./protocol-cases.ts";
+import { PROTOCOL_CASES, type ProtocolCase, pathOf } from "./protocol-cases.ts";
 import { ageModels, CONFIG, notices, SNAPSHOT, signIn, wrapped } from "./support.ts";
 
 /** Time for anything OMP or the extension might still send. */
@@ -88,7 +88,7 @@ async function ask(bench: Bench, rpc: RpcSession) {
 }
 
 for (const protocol of PROTOCOL_CASES) {
-  const { name, path, reasoning } = protocol;
+  const { name, reasoning } = protocol;
 
   scenario(reasoning.scenario, `${name}: only levels of the protocol, each sent as chosen`, async (s) => {
     const known = ["minimal", "low", "medium", "high", "xhigh", "max"];
@@ -113,6 +113,7 @@ for (const protocol of PROTOCOL_CASES) {
     for (const [level, value] of Object.entries(reasoning.levels)) {
       await setLevel(rpc, level);
       const request = await ask(bench, rpc);
+      const path = pathOf(protocol, model.alias);
       expect([level, request.path, sentFields(request)[reasoning.field]]).toEqual([level, path, value]);
       expect([level, upstream.requests.map(({ body }) => body?.effort)]).toEqual([level, [level]]);
     }
@@ -121,11 +122,13 @@ for (const protocol of PROTOCOL_CASES) {
     expect((await state(rpc)).thinkingLevel).toBe("off");
     expect(sentFields(await ask(bench, rpc))).toEqual(reasoning.off);
 
-    // OMP turns a level that the model lacks into one that it has.
+    // OMP turns a level that the model lacks into one that it has, or into none. That is sent like "off",
+    // or not at all.
     await setLevel(rpc, "persistent");
     const { thinkingLevel: replaced } = await state(rpc);
     const sent = sentFields(await ask(bench, rpc))[reasoning.field];
-    expect(sent).toBe(replaced ? reasoning.levels[replaced] : undefined);
+    if (replaced) expect(sent).toBe(reasoning.levels[replaced]);
+    else expect([undefined, reasoning.off[reasoning.field]]).toContain(sent);
   });
 
   scenario(`P6/${name}`, "a conversation with a tool contains no reasoning field", async (s) => {
@@ -154,6 +157,7 @@ for (const protocol of PROTOCOL_CASES) {
         const turn = await rpc.prompt("Hello");
         expect(turn).toMatchObject({ status: "completed", text: "OK" });
         expect(turn.frames.filter(({ type }) => type === "tool_execution_start")).toHaveLength(1);
+        const path = pathOf(protocol, alias);
         expect(
           bench.proxy.requests.map((request) => [request.path, request.body?.model, sentFields(request)]),
         ).toEqual([
@@ -197,7 +201,7 @@ for (const protocol of PROTOCOL_CASES) {
           expect((await state(rpc)).thinkingLevel).toBe(level);
           const id = level === "off" ? pair : `${pair}-thinking`;
           const request = await ask(bench, rpc);
-          expect([request.path, request.body?.model]).toEqual([path, id]);
+          expect([request.path, request.body?.model]).toEqual([pathOf(protocol, id), id]);
           const fields = sentFields(request);
           if (level === "off") expect(fields).toEqual({});
           else expect(fields[reasoning.field]).toBe(reasoning.levels[level]);
