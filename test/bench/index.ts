@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { type Cpa, type CpaVersion, startCpa } from "./cpa.ts";
+import { CPA_VERSION, type Cpa, type CpaVersion, startCpa } from "./cpa.ts";
 import { type ObservingProxy, type ProxyPort, startProxy } from "./proxy.ts";
 import { Labels, type Probe, Recorder } from "./record.ts";
 import { type Protocol, startUpstream, type Upstream } from "./upstream.ts";
@@ -95,7 +95,7 @@ export const DEFAULT_PORTS: ProxyPort[] = [
  * Use it with `await using`. If starting fails halfway, everything already started is stopped again.
  */
 export async function startBench(options: BenchOptions = {}): Promise<Bench> {
-  const { version = "8.1.38", channels = DEFAULT_CHANNELS, ports = DEFAULT_PORTS } = options;
+  const { version = CPA_VERSION, channels = DEFAULT_CHANNELS, ports = DEFAULT_PORTS } = options;
   const labels = new Labels();
   const recorder = new Recorder(labels, options.probe);
   const invent = (label: string) => {
