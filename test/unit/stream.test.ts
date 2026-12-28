@@ -192,11 +192,9 @@ test("for merged models, the one picked by the level is checked and sent, and of
   await send(pair, { disableReasoning: true });
   await send(pair);
   expect(sent()).toEqual(["pair-thinking", "pair", "pair", "pair"]);
-  const efforts = [
-    { reasoning: { effort: "high" } },
-    ...bodies.slice(1).map(() => ({ reasoning: undefined })),
-  ];
-  expect(bodies.map(({ reasoning }) => ({ reasoning }))).toMatchObject(efforts);
+  const [high, ...off] = bodies.map(({ reasoning }) => reasoning);
+  expect(high).toMatchObject({ effort: "high" });
+  expect(off).toEqual([undefined, undefined, undefined]);
 
   // OMP forces reasoning off for models that think through a tool. That is its choice, not a setting of ours.
   await send(pair, { forceReasoningOff: true });
