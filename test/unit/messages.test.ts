@@ -56,7 +56,7 @@ async function send(target = model(), options: SimpleStreamOptions = {}, context
 }
 
 const reply = (text: string) => {
-  const frames = claudeProtocol.stream({ model: "upstream", text, tools: [] });
+  const frames = claudeProtocol.stream({ model: "upstream", text, tools: [], inputTokens: 11 });
   return new Response(frames.map(({ data }) => data).join(""), {
     headers: { "content-type": "text/event-stream" },
   });

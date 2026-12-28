@@ -12,8 +12,8 @@ import {
  * The Gemini channel posts to `<base>/v1beta/models/<name>:streamGenerateContent?alt=sse` when its client
  * streams. The name keeps its slashes. OMP always streams, so other methods are not answered.
  */
-function stream({ model, reasoning, text, tools }: Content): Frame[] {
-  const written = outputTokens({ model, text, tools });
+function stream({ model, reasoning, text, tools, inputTokens }: Content): Frame[] {
+  const written = outputTokens({ text, tools });
   const common = { responseId: nextId("gemini"), modelVersion: model };
   const send = (parts: object[], end = {}, usage = {}): string =>
     `data: ${JSON.stringify({
@@ -39,9 +39,9 @@ function stream({ model, reasoning, text, tools }: Content): Frame[] {
     frames.push({ data: send([part]), stage: index === tools.length - 1 ? "tools" : undefined });
   }
   const usageMetadata = {
-    promptTokenCount: 11,
+    promptTokenCount: inputTokens,
     candidatesTokenCount: written,
-    totalTokenCount: 11 + written,
+    totalTokenCount: inputTokens + written,
   };
   frames.push({ data: send([{ text: "" }], { finishReason: "STOP" }, { usageMetadata }) });
   return frames;

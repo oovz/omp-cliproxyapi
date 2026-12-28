@@ -23,7 +23,7 @@ function stream(content: Content): Frame[] {
     message: {
       ...{ id: nextId("msg"), type: "message", role: "assistant", model, content: [] },
       ...{ stop_reason: null, stop_sequence: null },
-      usage: { input_tokens: 11, output_tokens: Math.min(written, 1) },
+      usage: { input_tokens: content.inputTokens, output_tokens: Math.min(written, 1) },
     },
   });
   let index = 0;

@@ -12,7 +12,7 @@ import {
  * The Codex channel posts to `<base>/responses` and always reads a stream, even when its own client does
  * not stream. Event names and fields follow the Responses events CLIProxyAPI passes through or translates.
  */
-function stream({ model, reasoning, text, tools }: Content): Frame[] {
+function stream({ model, reasoning, text, tools, inputTokens }: Content): Frame[] {
   const frames: Frame[] = [];
   const output: Record<string, unknown>[] = [];
   const send = (type: string, fields: Record<string, unknown>, stage?: Frame["stage"]) => {
@@ -89,13 +89,13 @@ function stream({ model, reasoning, text, tools }: Content): Frame[] {
     output.push(done);
   }
 
-  const written = outputTokens({ model, text, tools });
+  const written = outputTokens({ text, tools });
   const usage = {
-    input_tokens: 11,
+    input_tokens: inputTokens,
     input_tokens_details: { cached_tokens: 0 },
     output_tokens: written,
     output_tokens_details: { reasoning_tokens: 0 },
-    total_tokens: 11 + written,
+    total_tokens: inputTokens + written,
   };
   send("response.completed", { response: { ...response, status: "completed", output, usage } });
   return frames;

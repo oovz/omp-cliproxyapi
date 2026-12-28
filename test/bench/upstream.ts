@@ -26,6 +26,8 @@ export interface Reply {
   /** Defaults to "OK" when there are no tool calls. An empty string gives an empty reply. */
   text?: string;
   tools?: ToolCall[];
+  /** Size of the conversation that the upstream reports. Defaults to 11, whatever was sent. */
+  inputTokens?: number;
   /** Wait before answering at all. */
   delay?: Delay;
   /** Wait in the middle of a streamed reply. */
@@ -70,6 +72,7 @@ export interface Content {
   reasoning?: string;
   text: string;
   tools: (ToolCall & { id: string })[];
+  inputTokens: number;
 }
 
 /** What a mock needs to know about one upstream protocol. */
@@ -110,7 +113,8 @@ export function textDeltas(text: string): string[] {
 }
 
 /** An empty reply must also count as empty: clients treat one that used tokens as a model that only thought. */
-export const outputTokens = ({ text, tools }: Content): number => (text === "" && tools.length === 0 ? 0 : 7);
+export const outputTokens = ({ text, tools }: Pick<Content, "text" | "tools">): number =>
+  text === "" && tools.length === 0 ? 0 : 7;
 
 const defaultResponder: Responder = () => ({});
 
@@ -143,8 +147,8 @@ export async function startUpstream(protocol: Protocol, recorder: Recorder): Pro
 
     const model = (body as { model?: string } | undefined)?.model ?? "";
     const tools = (reply.tools ?? []).map((tool) => ({ ...tool, id: tool.id ?? nextId("call") }));
-    const { reasoning } = reply;
-    const content = { model, reasoning, tools, text: reply.text ?? (tools.length > 0 ? "" : "OK") };
+    const { reasoning, inputTokens = 11, text = tools.length > 0 ? "" : "OK" } = reply;
+    const content = { model, reasoning, text, tools, inputTokens };
     if (!protocol.streams(body)) {
       if (!protocol.whole) throw new Error("This upstream only answers streaming requests");
       if (cut || stall || event) throw new Error("cut, stall and event need a streaming request");

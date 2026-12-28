@@ -258,16 +258,10 @@ const finish = (omp: OmpProfile) => writeFile(join(omp.projectDir, "done.txt"), 
 async function open(
   s: Scenario,
   model: ChannelModel,
-  {
-    args = [],
-    settings,
-    extension,
-  }: { args?: string[]; settings?: Record<string, unknown>; extension?: (omp: OmpProfile) => string } = {},
+  { args = [], settings }: { args?: string[]; settings?: Record<string, unknown> } = {},
 ) {
   const bench = await s.use(startBench({ channels: [{ kind: "chat", name: "moonshot", models: [model] }] }));
   const omp = await s.omp({ settings });
-  // OMP calls the extensions in this directory before the installed ones.
-  if (extension) await omp.writeAgentFile("extensions/other.ts", extension(omp));
   await signIn(omp, bench);
   bench.reset();
   const tui = await s.use(omp.tui({ args: ["--model", `cliproxyapi/${model.alias}`, ...args] }));
@@ -279,9 +273,19 @@ async function stalled({ requests }: Upstream, number: number) {
   while (!requests[number - 1]?.faults.length) await Bun.sleep(10);
 }
 
+const THINKER = { name: "unknown-model", alias: "acme/thinker", thinking: { levels: ["low", "high"] } };
+/** From now on every model has only this level, so OMP selects it together with the changed model. */
+const onlyLow = (bench: Bench) =>
+  bench.proxy.inject({
+    path: ENHANCED_CATALOG,
+    rewrite: ({ models, ...rest }) => ({
+      ...rest,
+      models: models.map((row: object) => ({ ...row, supported_reasoning_levels: [{ effort: "low" }] })),
+    }),
+  });
+
 scenario("D8", "a request that OMP repeats by itself is part of the same reply", async (s) => {
-  const model = { name: "unknown-model", alias: "acme/thinker", thinking: { levels: ["low", "high"] } };
-  const { bench, omp, tui, upstream } = await open(s, model, {
+  const { bench, omp, tui, upstream } = await open(s, THINKER, {
     args: ["--thinking", "high"],
     settings: { "retry.maxRetries": 1, "retry.baseDelayMs": 5_000 },
   });
@@ -300,13 +304,7 @@ scenario("D8", "a request that OMP repeats by itself is part of the same reply",
   await tui.waitUntilGone("Working…");
   const selected = await selections(omp);
 
-  const changed = bench.proxy.inject({
-    path: ENHANCED_CATALOG,
-    rewrite: ({ models, ...rest }) => ({
-      ...rest,
-      models: models.map((row: object) => ({ ...row, supported_reasoning_levels: [{ effort: "low" }] })),
-    }),
-  });
+  const changed = onlyLow(bench);
   const notice = "The thinking level changed from high to low.";
   const expectUnchanged = async () => {
     expect(tui.everShown(notice)).toBe(false);
@@ -329,7 +327,7 @@ scenario("D8", "a request that OMP repeats by itself is part of the same reply",
   await tui.submit("Thanks");
   await tui.waitFor("Last answer");
   expect(upstream.requests.map(({ body }) => body?.effort)).toEqual(["high", "high", "high", "high", "low"]);
-  expect(await selections(omp)).toEqual([...selected, "cliproxyapi/acme/thinker"]);
+  expect(await selections(omp)).toEqual([...selected, `cliproxyapi/${THINKER.alias}`]);
 });
 
 const WRITER = { name: "kimi-k2", alias: FALLBACK };
@@ -363,47 +361,47 @@ scenario("D8", "a new protocol applies at once while OMP only waits for backgrou
   expect(tui.everShown("so nothing was sent")).toBe(false);
 });
 
-scenario("D8", "a result that is already there when a reply ends finds the new protocol", async (s) => {
-  // Another extension comes first and takes its time after each reply, so ours hears of the end only when OMP
-  // has long started the next turn. The command ends as soon as the reply is over.
-  const { bench, omp, tui, upstream } = await open(s, WRITER, {
-    extension: ({ root, projectDir }) => `
-      import { appendFileSync, writeFileSync } from "node:fs";
-      const note = (event) => appendFileSync(${JSON.stringify(join(root, "events.txt"))}, event + "\\n");
-      let ended = false;
-      export default (pi) => {
-        pi.on("agent_end", async ({ awaitingAsyncWork }) => {
-          if (ended) return;
-          ended = true;
-          note(awaitingAsyncWork ? "pause" : "end");
-          writeFileSync(${JSON.stringify(join(projectDir, "done.txt"))}, "");
-          await new Promise((resolve) => setTimeout(resolve, 4_000));
-          note("told the others");
-        });
-        pi.on("before_provider_request", () => note("request"));
-      };`,
+scenario("D8", "a result that arrives while OMP finishes a reply finds the new model", async (s) => {
+  const { bench, omp, tui, upstream } = await open(s, THINKER, {
+    args: ["--thinking", "high"],
+    settings: {
+      "compaction.thresholdTokens": 40_000,
+      "compaction.keepRecentTokens": 1,
+      "compaction.methodOrder": ["soft"],
+    },
   });
-  const release = Promise.withResolvers<void>();
+  const release = [Promise.withResolvers<void>(), Promise.withResolvers<void>()] as const;
+  // After the reply OMP writes a summary of the conversation, and the command ends meanwhile. OMP then announces
+  // the end of the reply only together with the turn for the result, when it is too late to select a model.
   upstream.enqueue(
     { tools: [BACKGROUND] },
-    { text: "It is running", stall: { after: "headers", until: release.promise } },
-    { text: "The command is done" },
+    {
+      ...{ text: "It is running", inputTokens: 60_000 },
+      stall: { after: "headers", until: release[0].promise },
+    },
+    { text: "Summary", stall: { after: "headers", until: release[1].promise } },
   );
   await tui.submit("Hello");
   await stalled(upstream, 2);
   const selected = await selections(omp);
-  await tui.submit("/cpa routing on");
-  await tui.waitFor("Using OpenAI Chat Completions: 1 model");
+  const changed = onlyLow(bench);
+  await tui.submit("/cpa refresh");
+  await tui.waitFor("The model list is up to date.");
+  expect(changed.fired).toBe(1);
+  release[0].resolve();
+  await stalled(upstream, 3);
+  await finish(omp);
   await Bun.sleep(SETTLE_MS);
+  // The reply is over for the user, but not for OMP.
+  expect(tui.everShown("It is running")).toBe(true);
+  expect(upstream.requests).toHaveLength(3);
   expect(await selections(omp)).toEqual(selected);
 
-  release.resolve();
+  upstream.respond(({ body }) => (body.tools?.length ? { text: "The command is done" } : {}));
+  release[1].resolve();
   await tui.waitFor("The command is done");
-  await Bun.sleep(5_000);
-  expect(paths(bench)).toEqual([RESPONSES, RESPONSES, CHAT]);
-  expect(await selections(omp)).toEqual([...selected, `cliproxyapi/${FALLBACK}`]);
-  expect(tui.everShown(NOW_CHAT)).toBe(true);
-  expect(tui.everShown("so nothing was sent")).toBe(false);
-  const events = (await readFile(join(omp.root, "events.txt"), "utf8")).trim().split("\n");
-  expect(events).toEqual(["request", "request", "pause", "request", "told the others"]);
+  await Bun.sleep(SETTLE_MS);
+  const turns = upstream.requests.filter(({ body }) => body?.tools.length);
+  expect(turns.map(({ body }) => body?.effort)).toEqual(["high", "high", "low"]);
+  expect(await selections(omp)).toEqual([...selected, `cliproxyapi/${THINKER.alias}`]);
 });

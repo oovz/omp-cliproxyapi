@@ -108,9 +108,9 @@ export class CurrentModel {
   }
 
   /**
-   * Do what is due as soon as OMP is idle, if no event leads to it before. The end of a reply can be announced
-   * so late that a turn with the result of background work starts at the same time. After a change of the
-   * protocol that turn would be refused.
+   * Do what is due as soon as OMP is idle, if no event leads to it before. If the result of background work
+   * arrives while OMP finishes a reply, for example with a compaction, OMP announces the end of that reply only
+   * when the turn for the result starts. After a change of the protocol that turn would be refused.
    */
   async #watch(): Promise<void> {
     if (this.#isWatching) return;
