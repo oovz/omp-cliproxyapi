@@ -253,11 +253,17 @@ scenario(
     const example = await readmeExample("README.md");
     expect(await readmeExample("README.zh-CN.md")).toBe(example);
     const omp = await s.omp();
+    // Control: OMP knows prices for this name and gives them to a provider that states none.
+    const direct = {
+      ...{ baseUrl: `${bench.proxy.url("main")}/v1`, api: "openai-responses", apiKey: bench.keys.primary },
+      models: [{ id: "gpt-5.5", reasoning: false }],
+    };
+    await omp.writeAgentFile("models.yml", JSON.stringify({ providers: { direct } }));
     await signIn(omp, bench);
 
-    const prices = async (rpc: RpcSession) => {
+    const prices = async (rpc: RpcSession, from = "cliproxyapi") => {
       const { models } = await rpc.request<{ models: PricedModel[] }>({ type: "get_available_models" });
-      const own = models.filter(({ provider }) => provider === "cliproxyapi");
+      const own = models.filter(({ provider }) => provider === from);
       return Object.fromEntries(own.map(({ id, cost }) => [id, cost]));
     };
     const ask = async (rpc: RpcSession) => {
@@ -272,6 +278,7 @@ scenario(
       // Control: the same model without the example.
       await using rpc = await omp.rpc({ args: select("team/my-model") });
       expect(await prices(rpc)).toEqual({ "team/my-model": UNPRICED, "gpt-5.5": UNPRICED });
+      expect((await prices(rpc, "direct"))["gpt-5.5"]?.input).toBeGreaterThan(0);
       const sent = await ask(rpc);
       expect(sent?.probe).toEqual({ image: false, limit: null });
       expect(sent?.body?.instructions).not.toBeNull();
@@ -282,7 +289,6 @@ scenario(
     await using rpc = await omp.rpc({ args: select("team/my-model") });
     expect(await prices(rpc)).toEqual({
       "team/my-model": { input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 0 },
-      // OMP knows prices for a model of this name, but they belong to another service.
       "gpt-5.5": UNPRICED,
     });
     const sent = await ask(rpc);
@@ -313,7 +319,8 @@ scenario("P3", "a model with another protocol in modelOverrides is refused", asy
     'If "modelOverrides" in the OMP model settings contains "api", remove',
   );
   expect(turn).toMatchObject({ status: "error", error: reason });
-  expect(notices(turn.frames)).toEqual([reason]);
+  // For the other protocol OMP first tries out what the model can do. Every attempt is refused as well.
+  expect([...new Set(notices(turn.frames))]).toEqual([reason]);
   expect(bench.proxy.requests).toEqual([]);
   // Only that model.
   await rpc.request({ type: "set_model", provider: "cliproxyapi", modelId: "acme/writer" });

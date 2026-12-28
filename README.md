@@ -51,8 +51,8 @@ These settings change what OMP does. They do not raise the limits of the upstrea
 ### What you cannot change
 
 - **Protocol**: do not set `api`. The extension refuses to send messages to that model.
-- **Model ID**: do not set `model` in `compat.extraBody`. The extension refuses this too.
-- **Values that OMP fixes by name**: for a few model names, OMP uses its own context window, output limit or input types and ignores yours. For example, `gpt-5.4` always gets 1,000,000 tokens in OMP 19.8.14. Check the result with `/cpa status`. To use other values, give the model another alias in CLIProxyAPI.
+- **Model ID**: do not set `model` in `compat.extraBody`. With OpenAI Chat Completions, the extension refuses to send messages to that model too.
+- **Values that OMP fixes by name**: for a few model names, OMP uses its own context window or input types and ignores yours. For example, `gpt-5.4` always has a context window of 1,000,000 tokens in OMP 19.8.14. Check the result with `/cpa status`. To use other values, give the model another alias in CLIProxyAPI.
 - **Address and key**: under `cliproxyapi`, use only `modelOverrides`. Any other field turns the extension off, because OMP could then send your key to another address.
 
 ## Fallback models

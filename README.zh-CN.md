@@ -51,8 +51,8 @@ providers:
 ### 不能修改的内容
 
 - **协议**：不要设置 `api`，否则扩展会拒绝向该模型发送消息。
-- **模型 ID**：不要在 `compat.extraBody` 中设置 `model`，扩展同样会拒绝发送。
-- **OMP 按名称固定的值**：对少数模型名称，OMP 使用自己的上下文窗口、输出上限或输入类型，并忽略你的设置。例如在 OMP 19.8.14 中，`gpt-5.4` 的上下文窗口始终是 1,000,000 token。请用 `/cpa status` 查看结果。如需使用其他值，请在 CLIProxyAPI 中为该模型换一个别名。
+- **模型 ID**：不要在 `compat.extraBody` 中设置 `model`。使用 OpenAI Chat Completions 时，扩展同样会拒绝向该模型发送消息。
+- **OMP 按名称固定的值**：对少数模型名称，OMP 使用自己的上下文窗口或输入类型，并忽略你的设置。例如在 OMP 19.8.14 中，`gpt-5.4` 的上下文窗口始终是 1,000,000 token。请用 `/cpa status` 查看结果。如需使用其他值，请在 CLIProxyAPI 中为该模型换一个别名。
 - **地址和 Key**：`cliproxyapi` 下只能使用 `modelOverrides`。写入其他任何字段都会停用扩展，因为 OMP 可能会把你的 Key 发往其他地址。
 
 ## 备用模型
