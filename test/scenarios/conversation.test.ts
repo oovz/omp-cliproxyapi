@@ -3,14 +3,11 @@ import { join } from "node:path";
 import { type Bench, type Channel, startBench } from "../bench/index.ts";
 import { ENHANCED_CATALOG } from "../bench/proxy.ts";
 import type { Labels } from "../bench/record.ts";
-import type { RpcFrame, RpcSession } from "../drivers/rpc.ts";
+import type { RpcSession } from "../drivers/rpc.ts";
 import { scenario } from "../runner/scenario.ts";
-import { signIn } from "./support.ts";
+import { notices, signIn } from "./support.ts";
 
 const select = (id: string) => ["--model", `cliproxyapi/${id}`];
-
-const notices = (frames: RpcFrame[]) =>
-  frames.filter(({ method }) => method === "notify").map(({ message }) => String(message));
 
 /** What `/cpa` says about one subject. */
 async function status(rpc: RpcSession, label: string): Promise<string | undefined> {
