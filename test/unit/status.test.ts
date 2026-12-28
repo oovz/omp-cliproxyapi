@@ -1,16 +1,18 @@
 import { afterEach, expect, test } from "bun:test";
 import type { ExtensionCommandContext } from "@oh-my-pi/pi-coding-agent";
+import { createBinding } from "../../src/profile/binding.ts";
 import { cacheStatus } from "../../src/status/cache.ts";
 import { connectionStatus } from "../../src/status/connection.ts";
+import { grammarToolsStatus } from "../../src/status/grammar-tools.ts";
 import { instructionsStatus } from "../../src/status/instructions.ts";
-import { KEY, OTHER_KEY, useEmptyProfile } from "./support.ts";
+import { CONFIG, KEY, OTHER_KEY, SNAPSHOT, useEmptyProfile } from "./support.ts";
 
-useEmptyProfile();
+// How a real session looks is covered by the scenarios. These are the states that need no session.
+
+const profile = useEmptyProfile();
 afterEach(() => {
   delete process.env[KEY];
 });
-
-// How a real session looks is covered by the scenarios. These are the states that need no session.
 
 const context = (model?: object) => ({ model, cwd: "/nowhere" }) as unknown as ExtensionCommandContext;
 const own = (compat: object, more: object = {}) =>
@@ -19,10 +21,11 @@ const own = (compat: object, more: object = {}) =>
 test.each([
   ["no model", context()],
   ["a model of another provider", context({ provider: "other", api: "openai-responses", compat: {} })],
-])("with %s, both items say that they do not apply", async (_case, ctx) => {
+])("with %s, every item says that it does not apply", async (_case, ctx) => {
   const reason = "does not apply, because the current model is not from CLIProxyAPI";
   expect(await instructionsStatus(ctx)).toEqual([`Developer instructions: ${reason}`]);
   expect(await cacheStatus(ctx)).toEqual([`Prompt cache: ${reason}`]);
+  expect(await grammarToolsStatus(ctx)).toEqual([`Native grammar tools: ${reason}`]);
 });
 
 test.each([
@@ -35,6 +38,45 @@ test.each([
 ])("developer instructions: %s", async (state, ctx) => {
   const [line] = await instructionsStatus(ctx);
   expect(line).toStartWith(`Developer instructions: ${state}`);
+});
+
+const ON = "on, OMP tools with a grammar are sent in their native format";
+const OFF = "off, CLIProxyAPI does not announce them for this model, so all tools are sent as functions";
+const UNKNOWN = "unknown, because the saved model list does not contain this model";
+const NATIVE = { api: "openai-responses", websockets: false, grammarTools: true };
+
+test.each<[string, string, object?]>([
+  [ON, "native"],
+  [OFF, "plain"],
+  // Only the saved list decides, not what OMP knows about the model.
+  [OFF, "plain", { applyPatchToolType: "freeform" }],
+  ["do not apply to the protocol of this model", "native", { api: "anthropic-messages" }],
+  [UNKNOWN, "removed"],
+  [UNKNOWN, "constructor"],
+])("native grammar tools: %s (%s, %j)", async (state, id, changes) => {
+  const binding = createBinding("http://127.0.0.1:1", KEY);
+  profile.write(CONFIG, { baseUrl: "http://127.0.0.1:1", binding });
+  const rows = { native: NATIVE, plain: { ...NATIVE, grammarTools: false } };
+  profile.write(SNAPSHOT, { digest: binding.digest, mode: "default", fetchedAt: "2026-01-01", rows });
+  expect(await grammarToolsStatus(own({}, { id, ...changes }))).toEqual([`Native grammar tools: ${state}`]);
+});
+
+test("without a usable model list the state of native grammar tools is unknown", async () => {
+  const status = () => grammarToolsStatus(own({}, { id: "native" }));
+  const unknown = [`Native grammar tools: ${UNKNOWN}`];
+  expect(await status()).toEqual(unknown);
+  // The connection line of the status explains damaged settings, so this one must not take its place.
+  profile.write(CONFIG, "{");
+  expect(await status()).toEqual(unknown);
+  const binding = createBinding("http://127.0.0.1:1", KEY);
+  profile.write(CONFIG, { baseUrl: "http://127.0.0.1:1", binding });
+  profile.write(SNAPSHOT, {
+    digest: "other",
+    mode: "default",
+    fetchedAt: "2026-01-01",
+    rows: { native: NATIVE },
+  });
+  expect(await status()).toEqual(unknown);
 });
 
 test("a cache setting that cannot be read is not guessed", async () => {

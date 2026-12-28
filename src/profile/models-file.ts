@@ -29,8 +29,8 @@ export function providerConflict(): string | undefined {
 }
 
 /**
- * Whether the user's `modelOverrides` replace `thinking` of one of these models. OMP compares the keys with
- * upper and lower case, and `*` also stands for slashes.
+ * Whether the user's `modelOverrides` replace `thinking` of one of these models. As in OMP, the keys are
+ * case-sensitive and `*` also stands for slashes.
  */
 export function replacesThinking(ids: readonly string[]): boolean {
   return Object.entries((readEntry()?.entry[ALLOWED] ?? {}) as Record<string, Fields | undefined>).some(

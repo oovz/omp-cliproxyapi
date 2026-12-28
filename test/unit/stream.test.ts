@@ -47,11 +47,12 @@ function model(id = MODEL, changes: object = {}): Model<Api> {
 
 const MESSAGE: Context = { messages: [{ role: "user", content: "Hello", timestamp: 0 }] };
 
-/** Send one message. Counts how often OMP asks for a key, because it asks again when it wants to repeat. */
+/** Send a conversation. Counts how often OMP asks for a key, because it asks again when it wants to repeat. */
 async function send(
   target = model(),
   options: SimpleStreamOptions = {},
   meanwhile?: (events: AsyncIterable<AssistantMessageEvent>) => Promise<void>,
+  context = MESSAGE,
 ) {
   let resolved = 0;
   const apiKey = () => {
@@ -59,7 +60,7 @@ async function send(
     return KEY;
   };
   try {
-    const events = streamSimple(target, MESSAGE, { apiKey, ...options });
+    const events = streamSimple(target, context, { apiKey, ...options });
     await meanwhile?.(events);
     return { message: await events.result(), resolved };
   } catch (error) {
@@ -126,6 +127,49 @@ test("a WebSocket is never opened, even if OMP allows it and both the user and t
   expect(message?.stopReason).toBe("stop");
   expect(methods).toEqual(["POST"]);
 });
+
+const parameters = { type: "object", properties: { input: { type: "string" } }, required: ["input"] };
+const WITH_TOOLS = {
+  ...MESSAGE,
+  tools: [
+    {
+      ...{ name: "change", description: "", parameters },
+      customFormat: { syntax: "lark", definition: "start: /.+/" },
+    },
+    { name: "look", description: "", parameters },
+  ],
+} as Context;
+
+// What OMP knows about the model must not matter, because it can be older than the model list.
+test.each([
+  ["native", true, undefined],
+  ["native", true, "function"],
+  ["a function", false, undefined],
+  ["a function", false, "freeform"],
+] as const)(
+  "a tool with a grammar is %s if the model list says %p and OMP says %p",
+  async (_format, grammarTools, applyPatchToolType) => {
+    const bodies: Record<string, unknown>[] = [];
+    await using cpa = serve(async (_path, request) => {
+      bodies.push((await request.json()) as Record<string, unknown>);
+      return sse(started + finished);
+    });
+    connect(cpa.url, { [MODEL]: { ...ROW, grammarTools } });
+    const target = Object.freeze({ ...model(), applyPatchToolType }) as Model<Api>;
+    const { message } = await send(target, {}, undefined, WITH_TOOLS);
+    expect(message?.stopReason).toBe("stop");
+    expect(bodies).toMatchObject([
+      {
+        tools: [
+          grammarTools
+            ? { type: "custom", name: "change", format: { type: "grammar", syntax: "lark" } }
+            : { type: "function", name: "change", parameters: { required: ["input"] } },
+          { type: "function", name: "look" },
+        ],
+      },
+    ]);
+  },
+);
 
 test("for merged models, the one picked by the level is checked and sent", async () => {
   const sent: unknown[] = [];

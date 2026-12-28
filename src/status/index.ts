@@ -1,6 +1,7 @@
 import type { ExtensionCommandContext } from "@oh-my-pi/pi-coding-agent";
 import { cacheStatus } from "./cache.ts";
 import { connectionStatus } from "./connection.ts";
+import { grammarToolsStatus } from "./grammar-tools.ts";
 import { instructionsStatus } from "./instructions.ts";
 
 /** Lines about one subject. Reads only what is already known: showing the status sends no request. */
@@ -12,6 +13,7 @@ const ITEMS: readonly StatusItem[] = [
   // What OMP does with the current model
   instructionsStatus,
   cacheStatus,
+  grammarToolsStatus,
 ];
 
 export async function statusLines(ctx: ExtensionCommandContext): Promise<string[]> {
