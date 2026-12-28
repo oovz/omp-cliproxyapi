@@ -7,6 +7,8 @@ import type { Protocol } from "./protocol.ts";
 
 export const responses: Protocol = {
   api: "openai-responses",
+  // The default, so it needs no exception.
+  owners: [],
   thinking: { mode: "effort", levels: ["minimal", "low", "medium", "high", "xhigh", "max"] },
   requiresMaxTokens: false,
   // Explicit in both directions, because OMP otherwise decides by the name of the model.

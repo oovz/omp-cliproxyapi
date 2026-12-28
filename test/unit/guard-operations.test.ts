@@ -10,6 +10,8 @@ import { beginConnecting, connect } from "../../src/connection/connect.ts";
 import { PLACEHOLDER_BASE_URL, PROVIDER_ID } from "../../src/identity.ts";
 import { createBinding } from "../../src/profile/binding.ts";
 import { providerConflict } from "../../src/profile/models-file.ts";
+import { chat } from "../../src/protocols/chat.ts";
+import type { Protocol } from "../../src/protocols/protocol.ts";
 import { responses } from "../../src/protocols/responses.ts";
 import { stream } from "../../src/provider/stream.ts";
 import { type Receiver, startReceiver } from "./receiver.ts";
@@ -25,11 +27,19 @@ import {
 } from "./support.ts";
 
 // Where the key goes in everything the extension sends: the check of a sign-in, a refresh of the model list
-// and a message. Messages run through OMP's own dispatch and adapter.
+// and a message of every protocol. Messages run through OMP's own dispatch and adapter.
 
 const MODEL = "team/coder";
+const CHAT_MODEL = "team/writer";
 const EFFORTS = { supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }] };
 const LIST = JSON.stringify({ models: [{ slug: MODEL, visibility: "list", ...EFFORTS }] });
+const OWNERS = JSON.stringify({ data: [{ id: MODEL, owned_by: "openai" }] });
+const CHAT_REPLY = [
+  { choices: [{ index: 0, delta: { role: "assistant", content: "OK" }, finish_reason: null }] },
+  { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+]
+  .map((chunk) => `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", ...chunk })}\n\n`)
+  .join("");
 const REPLY = [
   {
     type: "response.completed",
@@ -49,10 +59,11 @@ const REPLY = [
   .join("");
 
 /** What a real service would answer, so that a request in the wrong place succeeds instead of failing. */
-function succeed(request: IncomingMessage, response: ServerResponse) {
-  const message = request.method === "POST";
+function succeed({ method, url = "" }: IncomingMessage, response: ServerResponse) {
+  const message = method === "POST";
   response.writeHead(200, { "content-type": message ? "text/event-stream" : "application/json" });
-  response.end(message ? REPLY : LIST);
+  if (message) response.end(url.endsWith("/chat/completions") ? CHAT_REPLY : REPLY);
+  else response.end(url.includes("client_version") ? LIST : OWNERS);
 }
 
 const profile = useEmptyProfile();
@@ -80,41 +91,61 @@ afterEach(() => setProviderHooks(PROVIDER_ID, undefined));
 /** What a completed sign-in leaves in the profile. */
 function save(baseUrl: string, key: string) {
   const binding = createBinding(baseUrl, key);
-  const row = { api: "openai-responses", websockets: false, grammarTools: false };
+  const flags = { websockets: false, grammarTools: false };
   profile.write(CONFIG, { baseUrl, binding });
   profile.write(SNAPSHOT, {
     ...{ digest: binding.digest, mode: "default", fetchedAt: "2026-01-01" },
-    rows: { [MODEL]: row },
+    rows: {
+      [MODEL]: { api: "openai-responses", ...flags },
+      [CHAT_MODEL]: { api: "openai-completions", ...flags },
+    },
   });
 }
 
 interface Operation {
-  path: string;
+  /** Every request of it, in alphabetical order. */
+  paths: string[];
+  /** Settings that it needs. */
+  settings?: object;
   /** Rejects with what the user is told if it fails. */
   run(key?: string): Promise<unknown>;
 }
 
-const refresh: Operation = { path: "/v1/models?client_version=pi", run: discoverModels };
+const refresh: Operation = { paths: ["/v1/models?client_version=pi"], run: discoverModels };
 
 const signIn: Operation = {
-  path: refresh.path,
+  paths: refresh.paths,
   run(key = KEY) {
     const { storage } = fakeStorage();
     return connect({ from: beginConnecting(storage), candidates: [`${service.url}/team`], key, storage });
   },
 };
 
-const message: Operation = {
-  path: "/v1/responses",
+const byOwner = (operation: Operation): Operation => ({
+  ...operation,
+  paths: ["/v1/models", ...operation.paths],
+  settings: { routeByModelFamily: true },
+});
+
+const messageTo = (id: string, protocol: Protocol, path: string): Operation => ({
+  paths: [path],
   async run(key) {
-    const row = modelRow(MODEL, EFFORTS, responses);
+    const row = modelRow(id, EFFORTS, protocol);
     const model = buildModel({ ...row, provider: PROVIDER_ID, baseUrl: PLACEHOLDER_BASE_URL } as never);
     const context = { messages: [{ role: "user" as const, content: "Hello", timestamp: 0 }] };
     const options = { apiKey: key, reasoning: "high" as never };
     const reply = await streamSimple(model, context, options).result();
     if (reply.stopReason !== "stop") throw new Error(reply.errorMessage);
   },
+});
+const message = messageTo(MODEL, responses, "/v1/responses");
+
+const MESSAGES = {
+  "a message": message,
+  "a Chat message": messageTo(CHAT_MODEL, chat, "/v1/chat/completions"),
 };
+const REFRESHES = { "a refresh": refresh, "a refresh with routing by owner": byOwner(refresh) };
+const SIGN_INS = { "a sign-in": signIn, "a sign-in with routing by owner": byOwner(signIn) };
 
 const failure = (work: Promise<unknown>): Promise<Error> =>
   work.then(
@@ -125,6 +156,10 @@ const failure = (work: Promise<unknown>): Promise<Error> =>
   );
 
 const withKey = (path: string, key = KEY) => ({ path, keys: { authorization: `Bearer ${key}` } });
+/** Requests of one operation can arrive in any order. */
+const arrived = ({ arrivals }: Receiver) => arrivals.toSorted((a, b) => (a.path < b.path ? -1 : 1));
+const expected = ({ paths }: Operation) => paths.map((path) => withKey(`/team${path}`));
+const settings = (change: object) => profile.write(CONFIG, { ...profile.json(CONFIG), ...change });
 
 const DESTINATIONS: [string, () => Receiver, string][] = [
   ["another port", () => other, "/team/moved"],
@@ -132,12 +167,9 @@ const DESTINATIONS: [string, () => Receiver, string][] = [
   ["another path below the address", () => service, "/team/moved"],
 ];
 
-for (const [name, operation] of Object.entries({
-  "a sign-in": signIn,
-  "a refresh": refresh,
-  "a message": message,
-})) {
+for (const [name, operation] of Object.entries({ ...SIGN_INS, ...REFRESHES, ...MESSAGES })) {
   test.each(DESTINATIONS)(`${name} does not follow a redirect to %s`, async (_name, destination, path) => {
+    settings(operation.settings ?? {});
     for (const status of [301, 302, 303, 307, 308]) {
       answer = (request, response) => {
         if (request.url?.startsWith(path)) return succeed(request, response);
@@ -149,19 +181,20 @@ for (const [name, operation] of Object.entries({
       const error = await failure(operation.run(KEY));
       expect(error.message).toContain(String(status));
       expect([error.message, ...session.notices].join()).not.toContain(KEY);
-      expect(service.arrivals).toEqual([withKey(`/team${operation.path}`)]);
+      expect(arrived(service)).toEqual(expected(operation));
       expect(other.arrivals).toEqual([]);
 
       // Control: whoever follows this answer does arrive there.
-      service.arrivals.length = 0;
-      await fetch(`${service.url}/team${operation.path}`);
-      const followed = [...service.arrivals, ...other.arrivals].map((arrival) => arrival.path);
-      expect(followed).toContain(`${path}?key=${KEY}`);
+      for (const requested of operation.paths) {
+        for (const { arrivals } of [service, other]) arrivals.length = 0;
+        await fetch(`${service.url}/team${requested}`);
+        const followed = [...service.arrivals, ...other.arrivals].map((arrival) => arrival.path);
+        expect(followed).toContain(`${path}?key=${KEY}`);
+      }
     }
   });
 }
 
-const settings = (change: object) => profile.write(CONFIG, { ...profile.json(CONFIG), ...change });
 const removeSettings = () => rmSync(profile.path(CONFIG));
 
 /** Everything that makes the saved key unusable, with the key that OMP then offers. */
@@ -179,18 +212,18 @@ const UNUSABLE: [string, () => void, (string | undefined)?][] = [
   ["a confirmation of the wrong type", () => settings({ binding: KEY })],
 ];
 
-for (const [name, operation] of Object.entries({ "a refresh": refresh, "a message": message })) {
+for (const [name, operation] of Object.entries({ ...REFRESHES, ...MESSAGES })) {
   test.each(UNUSABLE)(`with %s, ${name} sends nothing and does not repeat the key`, async (...condition) => {
     const [, prepare, key = KEY] = condition;
+    settings(operation.settings ?? {});
     // Control: just before, the same operation arrives with the key.
     await operation.run(KEY);
-    const arrived = [withKey(`/team${operation.path}`)];
-    expect(service.arrivals).toEqual(arrived);
+    expect(arrived(service)).toEqual(expected(operation));
 
     prepare();
     const error = await failure(operation.run(key));
     expect(error.message).toMatch(/not confirmed|settings file is damaged/);
-    expect(service.arrivals).toEqual(arrived);
+    expect(arrived(service)).toEqual(expected(operation));
     expect(other.arrivals).toEqual([]);
     const told = [error.message, ...session.notices].join();
     for (const secret of [KEY, OTHER_KEY]) expect(told).not.toContain(secret);
@@ -221,13 +254,7 @@ function rejectOnce(meanwhile: () => void) {
   };
 }
 
-test("control: a message whose first request is rejected sends a second one", async () => {
-  rejectOnce(() => {});
-  await message.run(KEY);
-  expect(service.arrivals).toEqual([withKey("/team/v1/responses"), withKey("/team/v1/responses")]);
-});
-
-test.each<[string, () => void, string]>([
+const CHANGES: [string, () => void, string][] = [
   ["to another service", () => save(`${other.url}/team`, OTHER_KEY), "not confirmed"],
   [
     "to another service with the same key",
@@ -244,15 +271,28 @@ test.each<[string, () => void, string]>([
   ],
   ["by removing the settings", removeSettings, "not confirmed"],
   ["by damaging the settings", () => profile.write(CONFIG, "{"), "damaged"],
-])("a connection changed %s stops the second request of a message", async (_name, change, reason) => {
-  rejectOnce(change);
-  const error = await failure(message.run(KEY));
-  expect(error.message).toContain(reason);
-  // For damaged settings the notice also names the path, so the two are not always equal.
-  expect(session.notices).toEqual([expect.stringContaining(reason)]);
-  expect(service.arrivals).toEqual([withKey("/team/v1/responses")]);
-  expect(other.arrivals).toEqual([]);
-});
+];
+
+for (const [name, operation] of Object.entries(MESSAGES)) {
+  test(`control: ${name} whose first request is rejected sends a second one`, async () => {
+    rejectOnce(() => {});
+    await operation.run(KEY);
+    expect(service.arrivals).toEqual([...expected(operation), ...expected(operation)]);
+  });
+
+  test.each(CHANGES)(
+    `a connection changed %s stops the second request of ${name}`,
+    async (_name, change, reason) => {
+      rejectOnce(change);
+      const error = await failure(operation.run(KEY));
+      expect(error.message).toContain(reason);
+      // For damaged settings the notice also names the path, so the two are not always equal.
+      expect(session.notices).toEqual([expect.stringContaining(reason)]);
+      expect(service.arrivals).toEqual(expected(operation));
+      expect(other.arrivals).toEqual([]);
+    },
+  );
+}
 
 test("a failed sign-in never repeats the key, whatever the service answers", async () => {
   const echo = `sent ${KEY}`;

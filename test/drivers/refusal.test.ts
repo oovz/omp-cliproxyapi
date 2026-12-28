@@ -78,3 +78,23 @@ test("a refused message is not repeated, and the user gets the reason as an erro
   expect(repeated.frames.filter(({ type }) => type === "auto_retry_start")).toHaveLength(1);
   expect(bench.proxy.requests).toHaveLength(2);
 }, 120_000);
+
+test("a model whose ID is replaced in the OMP model settings is refused, and other models still work", async () => {
+  await using bench = await startBench();
+  await using omp = await OmpProfile.create();
+  const override = { compat: { extraBody: { model: "acme/coder" } } };
+  const providers = { cliproxyapi: { modelOverrides: { "acme/writer": override } } };
+  await omp.writeAgentFile("models.yml", JSON.stringify({ providers }));
+  await omp.writeAgentFile(CONFIG, JSON.stringify({ routeByModelFamily: true }));
+  await signIn(omp, bench);
+  await using rpc = await omp.rpc({ args: ["--model", "cliproxyapi/acme/writer"] });
+  bench.reset();
+  const turn = await rpc.prompt("Hello");
+  expect(turn).toMatchObject({ status: "error", error: expect.stringContaining('Remove "model"') });
+  expect(notices(turn)).toEqual([turn.error]);
+  expect(turn.frames.filter(({ type }) => type.startsWith("auto_retry"))).toEqual([]);
+  expect(bench.proxy.requests).toEqual([]);
+
+  await rpc.request({ type: "set_model", provider: "cliproxyapi", modelId: "acme/coder" });
+  expect(await rpc.prompt("Hello")).toMatchObject({ status: "completed", text: "OK" });
+}, 120_000);
