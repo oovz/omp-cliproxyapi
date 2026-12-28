@@ -29,13 +29,13 @@ export function providerConflict(): string | undefined {
 }
 
 /**
- * Whether the user's `modelOverrides` replace `thinking` of one of these models. As in OMP, the keys are
+ * Whether the user's `modelOverrides` replace this field of one of these models. As in OMP, the keys are
  * case-sensitive and `*` also stands for slashes.
  */
-export function replacesThinking(ids: readonly string[]): boolean {
+export function overrides(field: "api" | "thinking", ids: readonly string[]): boolean {
   return Object.entries((readEntry()?.entry[ALLOWED] ?? {}) as Record<string, Fields | undefined>).some(
     ([key, override]) => {
-      if (override?.thinking === undefined) return false;
+      if (override?.[field] === undefined) return false;
       const pattern = new RegExp(`^${key.split("*").map(RegExp.escape).join(".*")}$`, "s");
       return ids.some((id) => pattern.test(id));
     },

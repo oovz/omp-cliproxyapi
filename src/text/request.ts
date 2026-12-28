@@ -3,6 +3,9 @@
 export const requestText = {
   noModelList:
     "There is no CLIProxyAPI model list for the current connection, so nothing was sent. Run /cpa refresh, then try again.",
+  /** The same after CLIProxyAPI rejected the key, because then a refresh does not help. */
+  noModelListForKey:
+    "CLIProxyAPI rejected the API key when the model list was refreshed, so nothing was sent. Run /cpa key to enter another one.",
   modelNotListed:
     "The current CLIProxyAPI model list does not contain this model, so nothing was sent. Run /cpa refresh, or choose another model with /model.",
   otherProtocol:

@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
+import { AcpConnection } from "./acp.ts";
 import { type Candidate, candidate, EXTENSION_NAME, installArguments } from "./candidate.ts";
 import { releaseCacheDir } from "./download.ts";
 import { ompExecutable } from "./omp-release.ts";
@@ -129,6 +130,11 @@ export class OmpProfile implements AsyncDisposable {
     const session = this.#own(new RpcSession(command, this.#place(env)));
     await session.waitFor((frame) => frame.type === "ready", { timeout: 60_000 });
     return session;
+  }
+
+  /** Start OMP as an editor does. */
+  acp({ args = [], env }: LaunchOptions = {}): AcpConnection {
+    return this.#own(new AcpConnection([this.#executable, "acp", ...args], this.#place(env)));
   }
 
   /** Run one prompt in print mode, as `omp -p` does for scripts. */

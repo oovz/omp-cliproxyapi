@@ -7,7 +7,10 @@ useEmptyProfile();
 
 type Handler = (args: string, ctx: ExtensionCommandContext) => Promise<void> | void;
 
-const SIGNED_OUT = { authStorage: { keys: { peek: async () => undefined } } };
+const SIGNED_OUT = {
+  authStorage: { keys: { peek: async () => undefined } },
+  onCatalogLanded: () => () => {},
+};
 
 /** Records what the extension registers with the host. */
 class Host {
@@ -22,6 +25,8 @@ class Host {
       registerCommand: (name: string, { handler }: { handler: Handler }) => this.commands.set(name, handler),
       on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) =>
         this.handlers.push({ event, handler }),
+      setModel: async () => false,
+      getThinkingLevel: () => undefined,
     };
     for (const name of missing) delete api[name];
     this.api = api as ExtensionAPI;
@@ -39,6 +44,7 @@ class Host {
         hasUI: true,
         agent: { kind: "main" },
         modelRegistry: SIGNED_OUT,
+        isIdle: () => true,
         ui: { notify: (message: string) => shown.push(message) },
       });
       return shown;

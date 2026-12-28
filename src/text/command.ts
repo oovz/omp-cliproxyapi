@@ -7,5 +7,7 @@ export const commandText = {
   /** Does not repeat what was typed, because it can be a pasted key. */
   unknown: (usages: string[]) => `There is no such /cpa command. Available: ${usages.join(", ")}`,
   usage: (usage: string) => `Usage: ${usage}`,
+  status: { usage: "/cpa status", summary: "Show the connection, the model list and the current model" },
+  refresh: { usage: "/cpa refresh", summary: "Get the model list again" },
   url: { usage: "/cpa url", summary: "Show the address and whether it is connected" },
 };

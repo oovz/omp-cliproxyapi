@@ -35,6 +35,21 @@ test("a merged pair stands for both real models", () => {
   expect(matches([{ id: "x", requestModelId: "real" }], { real: RESPONSES })).toBe(true);
 });
 
+test("a protocol that the user replaced is not a difference, because no refresh can remove it", () => {
+  const override = (key: string, change: object) =>
+    profile.write("models.yml", { providers: { cliproxyapi: { modelOverrides: { [key]: change } } } });
+  const offered = [{ id: "team/a", api: CHAT }, { id: "b" }];
+  const rows = { "team/a": RESPONSES, b: RESPONSES };
+  expect(matches(offered, rows)).toBe(false);
+  override("team/*", { contextWindow: 1000 });
+  expect(matches(offered, rows)).toBe(false);
+  override("other/*", { api: CHAT });
+  expect(matches(offered, rows)).toBe(false);
+  override("team/*", { api: CHAT });
+  expect(matches(offered, rows)).toBe(true);
+  expect(matches(offered, { b: RESPONSES })).toBe(false);
+});
+
 test.each([
   ["x", true],
   ["x-thinking", true],

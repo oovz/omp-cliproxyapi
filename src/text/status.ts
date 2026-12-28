@@ -1,6 +1,36 @@
+const localTime = (time: Date) => time.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
+
 export const statusText = {
   line: (label: string, state: string) => `${label}: ${state}`,
   otherProvider: "does not apply, because the current model is not from CLIProxyAPI",
+
+  modelList: {
+    label: "Model list",
+    list: (models: number, fetchedAt: Date, isForOtherRouting: boolean) =>
+      `${models === 1 ? "1 model" : `${models} models`}, fetched ${localTime(fetchedAt)}${
+        isForOtherRouting ? ". It was made for the other routing setting. Run /cpa refresh" : ""
+      }`,
+    none: "none. Run /cpa refresh",
+    notConnected: "not available without a connection",
+    lastRefresh: "Last refresh",
+    failed: (reason: string) => `failed. ${reason}`,
+  },
+  routing: {
+    label: "Routing by model owner",
+    on: "on",
+    off: "off",
+    unknown: "unknown, because the settings cannot be read",
+  },
+  protocol: {
+    label: "Protocol of the current model",
+    byDefault: (name: string) => `${name}, the default`,
+    byOwner: (name: string, owners: readonly string[]) =>
+      `${name}, because of the model owner (${owners.join(" or ")})`,
+    noList: "unknown, and nothing is sent without a model list",
+    gone: "none, because the model list no longer contains the model. Choose another one with /model",
+    changed:
+      'unclear, because the model list names another protocol, so nothing is sent. Choose the model again with /model. If "modelOverrides" in the OMP model settings contains "api", remove it',
+  },
 
   instructions: {
     label: "Developer instructions",

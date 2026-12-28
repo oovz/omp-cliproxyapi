@@ -2,12 +2,14 @@ import type { ExtensionAPI, ExtensionCommandContext } from "@oh-my-pi/pi-coding-
 import { Refusal } from "../refusal.ts";
 import { statusLines } from "../status/index.ts";
 import { commandText } from "../text/command.ts";
+import { refresh } from "./refresh.ts";
 import { say } from "./say.ts";
+import { status } from "./status.ts";
 import type { Subcommand } from "./subcommand.ts";
 import { url } from "./url.ts";
 
 /** In the order in which `/cpa` lists them. */
-const SUBCOMMANDS: readonly Subcommand[] = [url];
+const SUBCOMMANDS: readonly Subcommand[] = [status, refresh, url];
 
 export function registerCommands(pi: ExtensionAPI): void {
   pi.registerCommand("cpa", { description: commandText.description, handler: run });
