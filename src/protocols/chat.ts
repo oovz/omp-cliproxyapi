@@ -1,19 +1,21 @@
 import type { OpenAICompletionsOptions } from "@oh-my-pi/pi-ai/providers/openai-completions";
 import { streamOpenAICompletions } from "@oh-my-pi/pi-ai/providers/register-builtins";
 import type { Model } from "@oh-my-pi/pi-ai/types";
-import type { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { resolveWireModelId } from "@oh-my-pi/pi-catalog/model-thinking";
 import { Refusal } from "../refusal.ts";
 import { requestText } from "../text/request.ts";
-import type { Protocol } from "./protocol.ts";
+import { realModelId, withoutOffValue } from "./merged-models.ts";
+import { OFF_AS_NONE, type Protocol } from "./protocol.ts";
 
 export const chat: Protocol = {
   api: "openai-completions",
   owners: ["moonshot"],
   thinking: { mode: "effort", levels: ["minimal", "low", "medium", "high", "xhigh", "max"] },
   requiresMaxTokens: false,
-  // Without a stated format OMP sends several extra requests to find it out.
-  compat: () => ({ thinkingFormat: "openai" }),
+  compat: (_model, reasoning) => ({
+    // Without a stated format OMP sends several extra requests to find it out.
+    thinkingFormat: "openai",
+    ...(reasoning ? OFF_AS_NONE : undefined),
+  }),
   sending: {
     basePath: "/v1",
     modelId(model, options: OpenAICompletionsOptions) {
@@ -23,11 +25,10 @@ export const chat: Protocol = {
         if (extraBody && "model" in extraBody) throw new Refusal(requestText.modelReplaced);
       }
       // The adapter chooses between merged models itself, by the same rule.
-      const level = options.disableReasoning ? undefined : (options.reasoning as Effort | undefined);
-      return resolveWireModelId(model, level);
+      return realModelId(model, options.disableReasoning ? undefined : options.reasoning);
     },
     stream({ model, context, options }) {
-      return streamOpenAICompletions(model as Model<"openai-completions">, context, options);
+      return streamOpenAICompletions(withoutOffValue(model as Model<"openai-completions">), context, options);
     },
   },
 };

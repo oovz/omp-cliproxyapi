@@ -172,10 +172,11 @@ test.each([
   },
 );
 
-test("for merged models, the one picked by the level is checked and sent", async () => {
-  const sent: unknown[] = [];
+test("for merged models, the one picked by the level is checked and sent, and off adds no field", async () => {
+  const bodies: { model: unknown; reasoning?: unknown }[] = [];
+  const sent = () => bodies.map(({ model }) => model);
   await using cpa = serve(async (_path, request) => {
-    sent.push(((await request.json()) as { model: unknown }).model);
+    bodies.push((await request.json()) as { model: unknown });
     return sse(started + finished);
   });
   const thinking = {
@@ -183,17 +184,38 @@ test("for merged models, the one picked by the level is checked and sent", async
     efforts: ["low", "high"],
     effortRouting: { off: "pair", low: "pair-thinking", high: "pair-thinking" },
   };
-  const pair = model("pair", { thinking });
+  const pair = Object.freeze(model("pair", { thinking }));
+  Object.freeze(pair.compat);
   connect(cpa.url, { pair: ROW, "pair-thinking": ROW });
   await send(pair, { reasoning: "high" as never });
   await send(pair, { reasoning: "high" as never, disableReasoning: true });
+  await send(pair, { disableReasoning: true });
   await send(pair);
-  expect(sent).toEqual(["pair-thinking", "pair", "pair"]);
+  expect(sent()).toEqual(["pair-thinking", "pair", "pair", "pair"]);
+  const [high, ...off] = bodies.map(({ reasoning }) => reasoning);
+  expect(high).toMatchObject({ effort: "high" });
+  expect(off).toEqual([undefined, undefined, undefined]);
+
+  // OMP forces reasoning off for models that think through a tool. That is its choice, not a setting of ours.
+  await send(pair, { forceReasoningOff: true });
+  expect(bodies.at(-1)).toMatchObject({ model: "pair", reasoning: { effort: "none" } });
 
   connect(cpa.url, { pair: ROW });
   const { error } = await send(pair, { reasoning: "high" as never });
   expect(error?.message).toContain("does not contain this model");
-  expect(sent).toHaveLength(3);
+  expect(bodies).toHaveLength(5);
+});
+
+test("off is sent as none, unless the model has no levels", async () => {
+  const reasoning: unknown[] = [];
+  await using cpa = serve(async (_path, request) => {
+    reasoning.push(((await request.json()) as { reasoning?: unknown }).reasoning);
+    return sse(started + finished);
+  });
+  connect(cpa.url);
+  await send(model(), { disableReasoning: true });
+  await send(model(MODEL, modelRow(MODEL, {}, responses)), { disableReasoning: true });
+  expect(reasoning).toEqual([{ effort: "none" }, undefined]);
 });
 
 test("after CLIProxyAPI rejected the key, the user is sent to the key and not to another refresh", async () => {

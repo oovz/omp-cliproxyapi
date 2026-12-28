@@ -40,7 +40,7 @@ test("a complete row", () => {
     omitMaxOutputTokens: false,
     reasoning: true,
     thinking: { mode: "effort", efforts: ["low", "medium", "high"], defaultLevel: "medium" } as never,
-    compat: { supportsConfigurationUpdate: true },
+    compat: { supportsConfigurationUpdate: true, reasoningDisableMode: "none-effort" },
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     supportsTools: true,
   });
@@ -119,13 +119,13 @@ test.each([
     "Responses",
     responses,
     { mode: "effort", efforts: ["minimal", "low", "medium", "high", "xhigh", "max"] },
-    { supportsConfigurationUpdate: false },
+    { supportsConfigurationUpdate: false, reasoningDisableMode: "none-effort" },
   ],
   [
     "Chat Completions",
     chat,
     { mode: "effort", efforts: ["minimal", "low", "medium", "high", "xhigh", "max"] },
-    { thinkingFormat: "openai" },
+    { thinkingFormat: "openai", reasoningDisableMode: "none-effort" },
   ],
   [
     "Messages",
@@ -159,7 +159,8 @@ test.each(ALL)("a %s model without a usable level can chat but does not reason",
   const result = row(levels("none", "ultra"), protocol);
   expect(result.reasoning).toBe(false);
   expect(result).not.toHaveProperty("thinking");
-  expect(result.compat ?? {}).not.toHaveProperty("disabledThinking");
+  for (const control of ["disabledThinking", "reasoningDisableMode"])
+    expect(result.compat ?? {}).not.toHaveProperty(control);
 });
 
 test("effort updates are stated in both directions and only for Responses", () => {

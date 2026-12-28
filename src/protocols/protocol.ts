@@ -12,6 +12,12 @@ import type { SnapshotRow } from "../catalog/snapshot.ts";
 
 export type Level = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
+/**
+ * Send "off" as the level "none", so that CLIProxyAPI decides what the upstream gets. By default OMP sends the
+ * lowest level instead. Only for models with levels, because the others get no reasoning field at all.
+ */
+export const OFF_AS_NONE = { reasoningDisableMode: "none-effort" } as const;
+
 /** Everything the extension knows about one client protocol. Each protocol has its own file. */
 export interface Protocol {
   api: "openai-responses" | "openai-completions" | "anthropic-messages" | "google-generative-ai";
