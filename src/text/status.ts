@@ -1,3 +1,5 @@
+import { WEBSOCKET_SETTING } from "./host.ts";
+
 const localTime = (time: Date) => time.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
 export const statusText = {
@@ -37,6 +39,18 @@ export const statusText = {
     state: (id: string) => `${id}. OMP shows it and its counterpart as one model`,
   },
 
+  transport: {
+    label: "Transport",
+    websocket:
+      "WebSocket is allowed. If OMP cannot open one, it can go back to SSE, which is not visible here",
+    sse: (reasons: string[]) => `SSE, because ${reasons.join(", and ")}`,
+    notAnnounced: "CLIProxyAPI does not announce WebSockets for this model",
+    modelOff: '"modelOverrides" in the OMP model settings turns WebSockets off for this model',
+    settingOff: `${WEBSOCKET_SETTING} is off in OMP. To turn it on, open /settings and choose Providers. It also affects other providers`,
+    noSetting: "SSE or WebSocket, because the OMP setting could not be read",
+    noRow: "unknown, because the saved model list does not contain this model",
+    otherProtocol: "SSE, because only the OpenAI Responses protocol can use WebSockets",
+  },
   instructions: {
     label: "Developer instructions",
     developer: "on, system instructions are sent as developer messages",

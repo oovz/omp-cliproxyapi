@@ -1,5 +1,4 @@
-/** As OMP names it under "Providers" in its settings. */
-export const WEBSOCKET_SETTING = '"OpenAI Responses WebSockets"';
+import { WEBSOCKET_SETTING } from "./host.ts";
 
 // OMP decides from the wording of an error whether to repeat a request. So these name neither the model nor
 // an address, which can look like a status code, and avoid words like "timeout" or "unauthorized".

@@ -6,7 +6,6 @@ import { streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/register-builti
 import { streamSimple } from "@oh-my-pi/pi-ai/stream";
 import type { Api, AssistantMessageEvent, Context, Model, SimpleStreamOptions } from "@oh-my-pi/pi-ai/types";
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
-import { setRuntimeProviderRule } from "@oh-my-pi/pi-catalog/compat/cascade";
 import { modelRow } from "../../src/catalog/models.ts";
 import { discoverModels } from "../../src/catalog/refresh.ts";
 import type { SnapshotRow } from "../../src/catalog/snapshot.ts";
@@ -32,7 +31,6 @@ const session = useSession();
 beforeEach(() => setProviderHooks(PROVIDER_ID, { stream }));
 afterEach(() => {
   setProviderHooks(PROVIDER_ID, undefined);
-  setRuntimeProviderRule(PROVIDER_ID, undefined);
 });
 
 function connect(root: string, rows: Record<string, object> = { [MODEL]: ROW }, key = KEY) {
@@ -113,20 +111,6 @@ test("a message goes to the confirmed address with the confirmed key and nothing
   expect(target.baseUrl).toBe(PLACEHOLDER_BASE_URL);
   expect(target.headers).toHaveProperty("AUTHORIZATION");
   expect(session.notices).toEqual([]);
-});
-
-test("a WebSocket is never opened, even if OMP allows it and both the user and the model ask for it", async () => {
-  const methods: string[] = [];
-  await using cpa = serve((_path, request) => {
-    methods.push(request.method);
-    return sse(started + finished);
-  });
-  connect(cpa.url);
-  setRuntimeProviderRule(PROVIDER_ID, { "supports-websockets": true });
-  const wanted = { preferWebsockets: true };
-  const { message } = await send(model(MODEL, wanted), wanted);
-  expect(message?.stopReason).toBe("stop");
-  expect(methods).toEqual(["POST"]);
 });
 
 const parameters = { type: "object", properties: { input: { type: "string" } }, required: ["input"] };

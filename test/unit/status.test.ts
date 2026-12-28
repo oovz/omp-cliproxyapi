@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import type { ExtensionCommandContext } from "@oh-my-pi/pi-coding-agent";
+import { Settings, withActiveSettings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { createBinding } from "../../src/profile/binding.ts";
 import { cacheStatus } from "../../src/status/cache.ts";
 import { connectionStatus } from "../../src/status/connection.ts";
@@ -9,6 +10,7 @@ import { instructionsStatus } from "../../src/status/instructions.ts";
 import { protocolStatus } from "../../src/status/protocol.ts";
 import { realModelStatus } from "../../src/status/real-model.ts";
 import { routingStatus } from "../../src/status/routing.ts";
+import { transportStatus } from "../../src/status/transport.ts";
 import { CONFIG, KEY, OTHER_KEY, SNAPSHOT, useEmptyProfile } from "./support.ts";
 
 // How a real session looks is covered by the scenarios. These are the states that need no session.
@@ -32,6 +34,46 @@ test.each([
   expect(await protocolStatus(ctx)).toEqual([`Protocol of the current model: ${reason}`]);
   expect(await grammarToolsStatus(ctx)).toEqual([`Native grammar tools: ${reason}`]);
   expect(await realModelStatus(ctx)).toEqual([]);
+  expect(await transportStatus(ctx)).toEqual([`Transport: ${reason}`]);
+});
+
+const NOT_ANNOUNCED = "CLIProxyAPI does not announce WebSockets for this model";
+const MODEL_OFF = '"modelOverrides" in the OMP model settings turns WebSockets off for this model';
+const SETTING_OFF =
+  '"OpenAI Responses WebSockets" is off in OMP. To turn it on, open /settings and choose Providers. It also affects other providers';
+const ALLOWED =
+  "WebSocket is allowed. If OMP cannot open one, it can go back to SSE, which is not visible here";
+const NOT_LISTED = "unknown, because the saved model list does not contain this model";
+const MIXED_PAIR = { thinking: { effortRouting: { off: "plain", low: "socket" } } };
+
+test.each<[string, boolean | undefined, string, object?, string?]>([
+  [ALLOWED, true, "socket"],
+  [`SSE, because ${SETTING_OFF}`, false, "socket"],
+  // The preference of the model does not outweigh the setting.
+  [`SSE, because ${SETTING_OFF}`, false, "socket", { preferWebsockets: true }],
+  [`SSE, because ${MODEL_OFF}`, true, "socket", { preferWebsockets: false }],
+  [`SSE, because ${NOT_ANNOUNCED}`, true, "plain", { preferWebsockets: true }],
+  [`SSE, because ${NOT_ANNOUNCED}, and ${SETTING_OFF}`, false, "plain"],
+  ["SSE or WebSocket, because the OMP setting could not be read", undefined, "socket"],
+  // One reason that is certain is enough.
+  [`SSE, because ${NOT_ANNOUNCED}`, undefined, "plain"],
+  [NOT_LISTED, true, "removed"],
+  [NOT_LISTED, true, "constructor"],
+  ["SSE, because only the OpenAI Responses protocol", true, "socket", { api: "openai-completions" }],
+  [ALLOWED, true, "pair", MIXED_PAIR, "low"],
+  [`SSE, because ${NOT_ANNOUNCED}`, true, "pair", MIXED_PAIR, "off"],
+])("transport: %s (setting %p, %s, %j, level %p)", async (state, setting, id, changes, level) => {
+  const binding = createBinding("http://127.0.0.1:1", KEY);
+  profile.write(CONFIG, { baseUrl: "http://127.0.0.1:1", binding });
+  const plain = { api: "openai-responses", websockets: false, grammarTools: false };
+  const rows = { plain, socket: { ...plain, websockets: true } };
+  profile.write(SNAPSHOT, { digest: binding.digest, mode: "default", fetchedAt: "2026-01-01", rows });
+  const settings =
+    setting === undefined ? undefined : Settings.isolated({ "providers.openaiResponsesWebsockets": setting });
+  const [line] = await withActiveSettings(settings, () =>
+    transportStatus(own({}, { id, ...changes }), level),
+  );
+  expect(line).toStartWith(`Transport: ${state}`);
 });
 
 test.each([
