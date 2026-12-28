@@ -1,10 +1,18 @@
-import { type Content, type Frame, nextId, outputTokens, type Protocol, textDeltas } from "./upstream.ts";
+import {
+  type Content,
+  type Frame,
+  nextId,
+  outputTokens,
+  type Protocol,
+  REASONING_STATE,
+  textDeltas,
+} from "./upstream.ts";
 
 /**
  * The Codex channel posts to `<base>/responses` and always reads a stream, even when its own client does
  * not stream. Event names and fields follow the Responses events CLIProxyAPI passes through or translates.
  */
-function stream({ model, text, tools }: Content): Frame[] {
+function stream({ model, reasoning, text, tools, inputTokens }: Content): Frame[] {
   const frames: Frame[] = [];
   const output: Record<string, unknown>[] = [];
   const send = (type: string, fields: Record<string, unknown>, stage?: Frame["stage"]) => {
@@ -20,13 +28,28 @@ function stream({ model, text, tools }: Content): Frame[] {
   send("response.created", { response: { ...response, status: "in_progress", output: [] } });
   send("response.in_progress", { response: { ...response, status: "in_progress", output: [] } });
 
+  if (reasoning) {
+    const item = { id: nextId("rs"), type: "reasoning" };
+    const at = { item_id: item.id, output_index: 0, summary_index: 0 };
+    const part = { type: "summary_text", text: reasoning };
+    const done = { ...item, summary: [part], encrypted_content: REASONING_STATE };
+    send("response.output_item.added", { output_index: 0, item: { ...item, summary: [] } });
+    send("response.reasoning_summary_part.added", { ...at, part: { ...part, text: "" } });
+    send("response.reasoning_summary_text.delta", { ...at, delta: reasoning });
+    send("response.reasoning_summary_text.done", { ...at, text: reasoning });
+    send("response.reasoning_summary_part.done", { ...at, part });
+    send("response.output_item.done", { output_index: 0, item: done });
+    output.push(done);
+  }
+
   if (text !== "") {
     const item = { id: nextId("msg"), type: "message", role: "assistant" };
-    const at = { item_id: item.id, output_index: 0, content_index: 0 };
+    const output_index = output.length;
+    const at = { item_id: item.id, output_index, content_index: 0 };
     const part = { type: "output_text", text, annotations: [] };
     const done = { ...item, status: "completed", content: [part] };
     send("response.output_item.added", {
-      output_index: 0,
+      output_index,
       item: { ...item, status: "in_progress", content: [] },
     });
     send("response.content_part.added", { ...at, part: { ...part, text: "" } });
@@ -35,7 +58,7 @@ function stream({ model, text, tools }: Content): Frame[] {
     }
     send("response.output_text.done", { ...at, text });
     send("response.content_part.done", { ...at, part });
-    send("response.output_item.done", { output_index: 0, item: done }, "text");
+    send("response.output_item.done", { output_index, item: done }, "text");
     output.push(done);
   }
 
@@ -66,13 +89,13 @@ function stream({ model, text, tools }: Content): Frame[] {
     output.push(done);
   }
 
-  const written = outputTokens({ model, text, tools });
+  const written = outputTokens({ text, tools });
   const usage = {
-    input_tokens: 11,
+    input_tokens: inputTokens,
     input_tokens_details: { cached_tokens: 0 },
     output_tokens: written,
     output_tokens_details: { reasoning_tokens: 0 },
-    total_tokens: 11 + written,
+    total_tokens: inputTokens + written,
   };
   send("response.completed", { response: { ...response, status: "completed", output, usage } });
   return frames;

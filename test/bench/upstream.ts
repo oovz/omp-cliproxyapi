@@ -21,9 +21,13 @@ export interface Reply {
   headers?: Record<string, string>;
   /** Error body. Strings are sent verbatim, other values as JSON. Defaults to an OpenAI-style error. */
   body?: unknown;
+  /** Visible reasoning in front of everything else, with `REASONING_STATE` wherever the protocol has a place for it. */
+  reasoning?: string;
   /** Defaults to "OK" when there are no tool calls. An empty string gives an empty reply. */
   text?: string;
   tools?: ToolCall[];
+  /** Size of the conversation that the upstream reports. Defaults to 11, whatever was sent. */
+  inputTokens?: number;
   /** Wait before answering at all. */
   delay?: Delay;
   /** Wait in the middle of a streamed reply. */
@@ -56,11 +60,19 @@ export interface Frame {
   stage?: Exclude<Stage, "headers">;
 }
 
+/**
+ * What a provider attaches to its reasoning and only it can read: a signature or encrypted content. It is valid
+ * Base64, because clients drop anything else before it could reach the wrong protocol.
+ */
+export const REASONING_STATE = Buffer.from("reasoning state of the mock upstream").toString("base64");
+
 /** The complete content of a successful reply, with all defaults filled in. */
 export interface Content {
   model: string;
+  reasoning?: string;
   text: string;
   tools: (ToolCall & { id: string })[];
+  inputTokens: number;
 }
 
 /** What a mock needs to know about one upstream protocol. */
@@ -101,7 +113,8 @@ export function textDeltas(text: string): string[] {
 }
 
 /** An empty reply must also count as empty: clients treat one that used tokens as a model that only thought. */
-export const outputTokens = ({ text, tools }: Content): number => (text === "" && tools.length === 0 ? 0 : 7);
+export const outputTokens = ({ text, tools }: Pick<Content, "text" | "tools">): number =>
+  text === "" && tools.length === 0 ? 0 : 7;
 
 const defaultResponder: Responder = () => ({});
 
@@ -134,7 +147,8 @@ export async function startUpstream(protocol: Protocol, recorder: Recorder): Pro
 
     const model = (body as { model?: string } | undefined)?.model ?? "";
     const tools = (reply.tools ?? []).map((tool) => ({ ...tool, id: tool.id ?? nextId("call") }));
-    const content = { model, tools, text: reply.text ?? (tools.length > 0 ? "" : "OK") };
+    const { reasoning, inputTokens = 11, text = tools.length > 0 ? "" : "OK" } = reply;
+    const content = { model, reasoning, text, tools, inputTokens };
     if (!protocol.streams(body)) {
       if (!protocol.whole) throw new Error("This upstream only answers streaming requests");
       if (cut || stall || event) throw new Error("cut, stall and event need a streaming request");

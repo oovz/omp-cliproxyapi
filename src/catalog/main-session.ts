@@ -51,9 +51,12 @@ export function watchModels(pi: ExtensionAPI): void {
   pi.on("session_shutdown", () => stop());
 
   pi.on("agent_start", () => current?.replyStarted());
-  pi.on("agent_end", async ({ willContinue }) => {
-    // The reply only pauses.
-    if (willContinue) return;
+  // The `agent_end` of a request that failed comes only after the wait, right before the next attempt.
+  pi.on("auto_retry_start", () => current?.replyContinues());
+  pi.on("agent_end", async ({ willContinue, awaitingAsyncWork }) => {
+    // OMP goes on by itself. That does not include waiting for background work, which can take hours: nothing
+    // is running then, the user can send messages, and after a change of the protocol the old model is refused.
+    if (willContinue && !awaitingAsyncWork) return current?.replyContinues();
     current?.replyEnded();
     await current?.catchUp();
   });

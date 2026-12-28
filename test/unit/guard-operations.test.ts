@@ -69,7 +69,7 @@ const REPLY = REPLY_EVENTS.map((event) => `event: ${event.type}\ndata: ${JSON.st
 );
 
 const CLAUDE_REPLY = claudeProtocol
-  .stream({ model: "upstream", text: "OK", tools: [] })
+  .stream({ model: "upstream", text: "OK", tools: [], inputTokens: 11 })
   .map(({ data }) => data)
   .join("");
 

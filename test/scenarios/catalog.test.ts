@@ -5,7 +5,7 @@ import { type Bench, startBench } from "../bench/index.ts";
 import { ENHANCED_CATALOG, type Injection, OWNERSHIP_CATALOG } from "../bench/proxy.ts";
 import type { OmpProfile, RpcSession } from "../drivers/index.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
-import { ageModels, CONFIG, notices, SNAPSHOT, signIn, wrapped } from "./support.ts";
+import { ageModels, CONFIG, notices, SNAPSHOT, selections, signIn, wrapped } from "./support.ts";
 
 const select = (id: string) => ["--model", `cliproxyapi/${id}`];
 /** Time for anything OMP or the extension might still send. */
@@ -354,16 +354,6 @@ scenario("D5", "a second main session in the same process does not double anythi
   const { bench, omp } = await connected(s);
   await using acp = omp.acp();
   await acp.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
-  /** Models that OMP recorded for a conversation, in order. */
-  const recorded = async (sessionId: string) => {
-    const files = new Bun.Glob(`**/*${sessionId}*.jsonl`).scan({ cwd: omp.agentDir, absolute: true });
-    const [file = ""] = await Array.fromAsync(files);
-    const entries = (await Bun.file(file).text()).trim().split("\n");
-    return entries
-      .map((line) => JSON.parse(line))
-      .filter(({ type }) => type === "model_change")
-      .map(({ model }) => model);
-  };
   const open = async () => {
     const { sessionId } = await acp.request<{ sessionId: string }>("session/new", {
       ...{ cwd: omp.projectDir, mcpServers: [] },
@@ -379,7 +369,7 @@ scenario("D5", "a second main session in the same process does not double anythi
   const first = await open();
   await acp.request("session/close", { sessionId: first });
   const second = await open();
-  const before = [await recorded(first), await recorded(second)] as const;
+  const before = [await selections(omp, first), await selections(omp, second)] as const;
   expect(before[1].at(-1)).toBe("cliproxyapi/acme/coder");
 
   rewriteModels(bench, (rows) => rows.map((row) => ({ ...row, context_window: 123_000 })));
@@ -388,8 +378,8 @@ scenario("D5", "a second main session in the same process does not double anythi
   await say(second, "Hello");
   expect(bench.proxy.requests).toMatchObject([GET, POST]);
   // Every selection is recorded in its conversation.
-  expect(await recorded(second)).toEqual([...before[1], "cliproxyapi/acme/coder"]);
-  expect(await recorded(first)).toEqual(before[0]);
+  expect(await selections(omp, second)).toEqual([...before[1], "cliproxyapi/acme/coder"]);
+  expect(await selections(omp, first)).toEqual(before[0]);
   // An editor shows no notices, so OMP writes them to its log, with a delay.
   const shown = async () => {
     const logs = new Bun.Glob(".omp/logs/*.log").scan({ cwd: omp.home, absolute: true, dot: true });

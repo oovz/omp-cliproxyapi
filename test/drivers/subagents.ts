@@ -14,6 +14,8 @@ export interface SubagentTeamOptions {
   tools: string[];
   /** Reasoning level they ask for. */
   thinking?: string;
+  /** Let the main model go on at once. OMP tells it later, in a turn of its own, how each subagent ended. */
+  background?: boolean;
 }
 
 /** Where one subagent session ran, as reported by an extension instance inside that session. */
@@ -36,8 +38,8 @@ let teams = 0;
  * Several subagents of one session that run at the same time.
  *
  * Install the team, let the mock upstream answer through `reply`, and send `prompt` as the user. The main
- * model then starts all subagents in one tool call, which ends when the last one is finished. No subagent
- * gets an answer before all of them have asked, so they really are simultaneous.
+ * model then starts all subagents in one tool call, which ends when the last one is finished, unless they run
+ * in the background. No subagent gets an answer before all of them have asked, so they really are simultaneous.
  *
  * Provider hooks always run on the main thread, so a hook cannot tell where a subagent lives. `placements`
  * asks the subagent sessions themselves.
@@ -75,7 +77,7 @@ export class SubagentTeam {
         `tools: ${options.tools.join(", ")}`,
         ...(options.thinking ? [`thinking-level: ${options.thinking}`] : []),
         // The tool call then waits for the subagents, so one user turn covers the whole team.
-        "blocking: true",
+        ...(options.background ? [] : ["blocking: true"]),
         "---",
         "Follow the assignment.",
         "",

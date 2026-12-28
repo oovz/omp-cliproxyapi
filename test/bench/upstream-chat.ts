@@ -1,8 +1,9 @@
 import { type Content, type Frame, nextId, outputTokens, type Protocol, textDeltas } from "./upstream.ts";
 
-const usage = (content: Content) => {
+const usage = (content: Pick<Content, "text" | "tools" | "inputTokens">) => {
+  const read = content.inputTokens;
   const written = outputTokens(content);
-  return { prompt_tokens: 11, completion_tokens: written, total_tokens: 11 + written };
+  return { prompt_tokens: read, completion_tokens: written, total_tokens: read + written };
 };
 
 /** Chat has no freeform tools, so CLIProxyAPI declares them as functions with a single `input` argument. */
@@ -21,7 +22,7 @@ const header = (model: string) => ({
   model,
 });
 
-function stream({ model, text, tools }: Content): Frame[] {
+function stream({ model, reasoning, text, tools, inputTokens }: Content): Frame[] {
   const frames: Frame[] = [];
   const common = { ...header(model), object: "chat.completion.chunk" };
   const send = (fields: Record<string, unknown>, stage?: Frame["stage"]) =>
@@ -30,6 +31,8 @@ function stream({ model, text, tools }: Content): Frame[] {
     send({ choices: [{ index: 0, delta: value, finish_reason: null }] }, stage);
 
   delta({ role: "assistant", content: "" });
+  // Chat has no field for a signature.
+  if (reasoning) delta({ reasoning_content: reasoning });
   const deltas = textDeltas(text);
   for (const [index, content] of deltas.entries()) {
     delta({ content }, index === 0 ? "first-text" : undefined);
@@ -45,12 +48,12 @@ function stream({ model, text, tools }: Content): Frame[] {
   const reason = tools.length > 0 ? "tool_calls" : "stop";
   send({ choices: [{ index: 0, delta: {}, finish_reason: reason }] });
   // The Chat channel always asks for usage, which arrives in a chunk of its own.
-  send({ choices: [], usage: usage({ model, text, tools }) });
+  send({ choices: [], usage: usage({ text, tools, inputTokens }) });
   frames.push({ data: "data: [DONE]\n\n" });
   return frames;
 }
 
-function whole({ model, text, tools }: Content): unknown {
+function whole({ model, text, tools, inputTokens }: Content): unknown {
   const message = {
     role: "assistant",
     content: text,
@@ -61,7 +64,7 @@ function whole({ model, text, tools }: Content): unknown {
     ...header(model),
     object: "chat.completion",
     choices: [{ index: 0, message, finish_reason: reason }],
-    usage: usage({ model, text, tools }),
+    usage: usage({ text, tools, inputTokens }),
   };
 }
 
