@@ -4,7 +4,7 @@ import { ENHANCED_CATALOG } from "../bench/proxy.ts";
 import type { RpcSession } from "../drivers/index.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
 import { PROTOCOL_CASES, type ProtocolCase } from "./protocol-cases.ts";
-import { CONFIG, notices, SNAPSHOT, signIn } from "./support.ts";
+import { ageModels, CONFIG, notices, SNAPSHOT, signIn, wrapped } from "./support.ts";
 
 /** Time for anything OMP or the extension might still send. */
 const SETTLE_MS = 2_000;
@@ -277,4 +277,26 @@ scenario("P7", "a refresh removes the chosen level", async (s) => {
     const expected = after === "off" ? undefined : after;
     expect(sentFields(await ask(bench, rpc))["reasoning.effort"]).toBe(expected);
   }
+});
+
+scenario("P7", "the list that OMP gets by itself after its start lacks the level", async (s) => {
+  const model = { name: "unknown-model", alias: "acme/thinker", thinking: { levels: ["low", "high"] } };
+  const { bench, omp, upstream } = await start(s, responses, [model]);
+  {
+    await using rpc = await omp.rpc({ args: select("acme/thinker") });
+    await setLevel(rpc, "high");
+    expect(sentFields(await ask(bench, rpc))["reasoning.effort"]).toBe("high");
+  }
+  const changed = announce(bench, (row) => ({ ...row, supported_reasoning_levels: levels("low") }));
+  ageModels(omp);
+  bench.proxy.requests.length = 0;
+  // The conversation is opened again with the level it had.
+  await using tui = await omp.tui({ args: ["--continue"] });
+  await tui.waitFor(wrapped("The thinking level changed from high to low."));
+  expect(changed.fired).toBe(1);
+  bench.proxy.requests.length = 0;
+  upstream.enqueue({ text: "Second answer" });
+  await tui.submit("Hello again");
+  await tui.waitFor("Second answer");
+  expect(bench.proxy.requests.map(({ body }) => body?.effort)).toEqual(["low"]);
 });

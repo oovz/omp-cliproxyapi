@@ -109,6 +109,7 @@ test("for merged models, the one picked by the level is checked and sent", async
   await send(pair);
   const sent = ["pair-thinking", "pair", "pair", "pair"];
   expect(cpa.bodies.map((body) => body.model)).toEqual(sent);
+  expect(cpa.bodies.map((body) => body.reasoning_effort)).toEqual(["high", undefined, undefined, undefined]);
 
   // Only the other one of the pair is listed, so the check must not be about the name that OMP shows.
   connect(cpa.url, ["pair"]);
@@ -117,6 +118,13 @@ test("for merged models, the one picked by the level is checked and sent", async
   connect(cpa.url, ["pair-thinking"]);
   expect((await send(pair, { reasoning: "high" as never })).message?.stopReason).toBe("stop");
   expect(cpa.bodies.map((body) => body.model)).toEqual([...sent, "pair-thinking"]);
+});
+
+test("off is sent as none", async () => {
+  await using cpa = serveChat();
+  connect(cpa.url);
+  await send(model(), { disableReasoning: true });
+  expect(cpa.bodies).toMatchObject([{ model: MODEL, reasoning_effort: "none" }]);
 });
 
 test.each<[string, object]>([
