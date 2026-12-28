@@ -3,24 +3,13 @@ import { startForwardProxy } from "../bench/forward-proxy.ts";
 import { startBench } from "../bench/index.ts";
 import { temporaryDirectory, writePlugin } from "../drivers/fixtures.ts";
 import { scenario } from "../runner/scenario.ts";
+import { oldExtension } from "./support.ts";
 
 const MODEL = "acme/coder";
 /** Only the old extension uses this name, so OMP can know it only from the model list it cached. */
 const OLD_NAME = "Left by the old extension";
 /** The control run shows that OMP opens its early connection well within this time. */
 const SETTLE_MS = 3_000;
-
-/** An extension with the same provider that used the Codex protocol and stored the real address. */
-const oldExtension = (address: string, key: string) => `
-  export default (pi) => pi.registerProvider("cliproxyapi", {
-    baseUrl: ${JSON.stringify(address)},
-    api: "openai-codex-responses",
-    oauth: { name: "Old", login: async () => ${JSON.stringify(key)} },
-    fetchDynamicModels: async () => [{
-      id: ${JSON.stringify(MODEL)}, name: ${JSON.stringify(OLD_NAME)}, reasoning: false, input: ["text"],
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 8192,
-    }],
-  });`;
 
 scenario("C11", async (s) => {
   const bench = await s.use(startBench());
@@ -29,7 +18,13 @@ scenario("C11", async (s) => {
 
   // An old extension leaves a login, a cached Codex model and a session that uses it.
   const old = await s.use(temporaryDirectory());
-  await writePlugin(old.path, "old-extension", oldExtension(`${bench.proxy.url("main")}/backend-api`, key));
+  const source = oldExtension({
+    address: `${bench.proxy.url("main")}/backend-api`,
+    login: key,
+    api: "openai-codex-responses",
+    model: { id: MODEL, name: OLD_NAME },
+  });
+  await writePlugin(old.path, "old-extension", source);
   const omp = await s.omp({ extension: { kind: "directory", path: old.path } });
   expect((await omp.run(["login", "cliproxyapi"])).exitCode).toBe(0);
   const first = await omp.print("Hello", {

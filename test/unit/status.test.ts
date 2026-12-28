@@ -1,14 +1,19 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import type { ExtensionCommandContext } from "@oh-my-pi/pi-coding-agent";
 import { createBinding } from "../../src/profile/binding.ts";
 import { cacheStatus } from "../../src/status/cache.ts";
+import { connectionStatus } from "../../src/status/connection.ts";
 import { grammarToolsStatus } from "../../src/status/grammar-tools.ts";
 import { instructionsStatus } from "../../src/status/instructions.ts";
-import { CONFIG, KEY, SNAPSHOT, useEmptyProfile } from "./support.ts";
+import { CONFIG, KEY, OTHER_KEY, SNAPSHOT, useEmptyProfile } from "./support.ts";
 
 // How a real session looks is covered by the scenarios. These are the states that need no session.
 
 const profile = useEmptyProfile();
+afterEach(() => {
+  delete process.env[KEY];
+});
+
 const context = (model?: object) => ({ model, cwd: "/nowhere" }) as unknown as ExtensionCommandContext;
 const own = (compat: object, more: object = {}) =>
   context({ provider: "cliproxyapi", api: "openai-responses", reasoning: false, compat, ...more });
@@ -76,4 +81,15 @@ test("without a usable model list the state of native grammar tools is unknown",
 
 test("a cache setting that cannot be read is not guessed", async () => {
   expect(await cacheStatus(own({}))).toEqual(["Prompt cache: unknown, the OMP setting could not be read"]);
+});
+
+test("a variable with the name of the saved key is named as the reason, because a new sign-in would not help", async () => {
+  const authStorage = {
+    keys: { peek: async () => process.env[KEY] ?? KEY, source: () => ({ kind: "api_key" }) },
+    credentials: { get: () => ({ type: "api_key", key: KEY }) },
+  };
+  const ctx = { modelRegistry: { authStorage } } as unknown as ExtensionCommandContext;
+  expect((await connectionStatus(ctx))[0]).toContain("not confirmed for this address");
+  process.env[KEY] = OTHER_KEY;
+  expect((await connectionStatus(ctx))[0]).toContain("Rename the variable");
 });

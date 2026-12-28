@@ -39,6 +39,7 @@ export function fakeStorage(
   const storage = {
     keys: { source: () => (options.runtimeKey ? { kind: "runtime", concrete: true } : undefined) },
     credentials: {
+      get: () => undefined,
       set: async (provider: string, credential: { key: string }) => {
         await options.onSave?.(credential.key);
         if (options.failure) throw options.failure;
