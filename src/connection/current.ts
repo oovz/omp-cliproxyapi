@@ -46,5 +46,17 @@ export function keyObstacle(storage: AuthStorage): string | undefined {
   return saved?.type === "api_key" && $envExact(saved.key) ? connectionText.savedKeyVariable : undefined;
 }
 
+/**
+ * The saved key, if it can also be used with another address. Undefined if there is none, if OMP would send
+ * something else in its place, or if there are other logins that OMP could pick instead.
+ */
+export async function savedKey(storage: AuthStorage): Promise<string | undefined> {
+  // This first, because it also takes over what other processes have saved.
+  const offered = await storage.keys.peek(PROVIDER_ID);
+  const [login, ...others] = storage.credentials.list(PROVIDER_ID);
+  if (others.length > 0 || login?.credential.type !== "api_key") return undefined;
+  return login.credential.key === offered ? offered : undefined;
+}
+
 /** Whether `--api-key` is in use. It outranks every saved key. */
 export const usesRuntimeKey = (storage: AuthStorage) => storage.keys.source(PROVIDER_ID)?.kind === "runtime";

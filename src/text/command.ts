@@ -9,5 +9,6 @@ export const commandText = {
   usage: (usage: string) => `Usage: ${usage}`,
   status: { usage: "/cpa status", summary: "Show the connection, the model list and the current model" },
   refresh: { usage: "/cpa refresh", summary: "Get the model list again" },
-  url: { usage: "/cpa url", summary: "Show the address and whether it is connected" },
+  url: { usage: "/cpa url [address]", summary: "Show the address, or change it" },
+  key: { usage: "/cpa key", summary: "Change the API key" },
 };
