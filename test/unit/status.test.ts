@@ -6,6 +6,7 @@ import { connectionStatus } from "../../src/status/connection.ts";
 import { grammarToolsStatus } from "../../src/status/grammar-tools.ts";
 import { describeHost } from "../../src/status/host.ts";
 import { instructionsStatus } from "../../src/status/instructions.ts";
+import { limitsStatus } from "../../src/status/limits.ts";
 import { protocolStatus } from "../../src/status/protocol.ts";
 import { realModelStatus } from "../../src/status/real-model.ts";
 import { routingStatus } from "../../src/status/routing.ts";
@@ -31,6 +32,7 @@ test.each([
   expect(await cacheStatus(ctx)).toEqual([`Prompt cache: ${reason}`]);
   expect(await protocolStatus(ctx)).toEqual([`Protocol of the current model: ${reason}`]);
   expect(await grammarToolsStatus(ctx)).toEqual([`Native grammar tools: ${reason}`]);
+  expect(await limitsStatus(ctx)).toEqual([`Limits and input types: ${reason}`]);
   expect(await realModelStatus(ctx)).toEqual([]);
 });
 
@@ -162,4 +164,74 @@ test.each<[string, string, object?]>([
   profile.write(SNAPSHOT, { digest: binding.digest, mode: "family", fetchedAt: "2026-01-01", rows });
   const [line] = await protocolStatus(own({}, { id, ...changes }));
   expect(line).toStartWith(`Protocol of the current model: ${state}`);
+});
+
+/** What the status says about the limits of a model whose row in the saved list contains `announced`. */
+async function limits(model: object, announced?: unknown, level?: string) {
+  const binding = createBinding("http://127.0.0.1:1", KEY);
+  profile.write(CONFIG, { baseUrl: "http://127.0.0.1:1", binding });
+  const rows = { shown: NATIVE, asked: { ...NATIVE, announced } };
+  profile.write(SNAPSHOT, { digest: binding.digest, mode: "default", fetchedAt: "2026-01-01", rows });
+  return limitsStatus(own({}, { id: "asked", ...USED, ...model }), level);
+}
+
+const USED = { contextWindow: 200_000, maxTokens: 5_000, input: ["text"] };
+const NOT_COMPARED = [
+  "Context window: 200,000 tokens",
+  "Output limit: 5,000 tokens",
+  "Input types: text",
+  "Thinking levels: none to choose from",
+];
+
+test("limits that are as CLIProxyAPI announces them need no comparison", async () => {
+  expect(await limits({}, USED)).toEqual(NOT_COMPARED);
+});
+
+test("limits that differ are compared with what CLIProxyAPI announces", async () => {
+  const announced = { contextWindow: 1_000_000, maxTokens: 9_000, input: ["text", "image"] };
+  expect(await limits({}, announced)).toEqual([
+    "Context window: 200,000 tokens. CLIProxyAPI announces 1,000,000",
+    "Output limit: 5,000 tokens. CLIProxyAPI announces 9,000",
+    "Input types: text. CLIProxyAPI announces text, image",
+    "Thinking levels: none to choose from",
+  ]);
+});
+
+test.each([
+  undefined,
+  null,
+  "text",
+  7,
+  [],
+  {},
+  { contextWindow: "1000", maxTokens: -1, input: "text" },
+  { contextWindow: null, maxTokens: 1.5, input: [{}, "video"] },
+])("with %j in the saved list there is no comparison, and the list stays usable", async (announced) => {
+  expect(await limits({}, announced)).toEqual(NOT_COMPARED);
+  expect((await protocolStatus(own({}, { id: "asked" })))[0]).toContain("OpenAI Responses");
+});
+
+test("the larger window, which CLIProxyAPI announces too, is no difference", async () => {
+  const [line] = await limits({ contextWindow: 400_000, maxContextWindow: 400_000 }, USED);
+  expect(line).toBe("Context window: 400,000 tokens");
+});
+
+test("an output limit that requests leave out is marked, unless the protocol needs one", async () => {
+  const output = async (api: string) =>
+    (await limits({ api, maxTokens: 16_384, omitMaxOutputTokens: true }, {}))[1];
+  const omitted = "Output limit: 16,384 tokens, only for OMP itself. Requests name no limit";
+  expect(await output("openai-responses")).toBe(omitted);
+  expect(await output("openai-completions")).toBe(omitted);
+  expect(await output("anthropic-messages")).toBe("Output limit: 16,384 tokens");
+});
+
+test("a merged pair is compared with the model that is really asked", async () => {
+  const thinking = { efforts: ["low", "high"], effortRouting: { off: "shown", low: "asked", high: "asked" } };
+  const pair = { id: "shown", reasoning: true, thinking };
+  const announced = { ...USED, contextWindow: 100_000 };
+  const [window, , , levels] = await limits(pair, announced, "high");
+  expect(window).toBe("Context window: 200,000 tokens. CLIProxyAPI announces 100,000");
+  expect(levels).toBe("Thinking levels: low, high");
+  // While reasoning is off the other model is asked, and the list says nothing about its limits.
+  expect((await limits(pair, announced, "off"))[0]).toBe("Context window: 200,000 tokens");
 });

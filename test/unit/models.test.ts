@@ -197,3 +197,17 @@ test("only listed models appear, under their full names, with what sending needs
     patches: { api: "openai-responses", websockets: false, grammarTools: false },
   });
 });
+
+test("the list keeps what CLIProxyAPI really announces, never what stands in for it", () => {
+  const announced = (fields: object) =>
+    describeCatalogs({
+      fetchedAt: "2026-01-01T00:00:00.000Z",
+      enhanced: [{ slug: "a", visibility: "list", ...fields }],
+    }).rows.a?.announced;
+  expect(
+    announced({ context_window: 200_000, max_tokens: 5000, input_modalities: ["audio", "text", "video"] }),
+  ).toEqual({ contextWindow: 200_000, maxTokens: 5000, input: ["text", "audio"] });
+  expect(announced({ context_window: 200_000 })).toEqual({ contextWindow: 200_000 });
+  expect(announced({})).toBeUndefined();
+  expect(announced({ context_window: -1, max_tokens: "5000", input_modalities: [] })).toBeUndefined();
+});
