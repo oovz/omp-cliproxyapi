@@ -7,7 +7,7 @@ import type { MessageFacts } from "../bench/record.ts";
 import type { Reply, ToolCall, UpstreamRecord } from "../bench/upstream.ts";
 import type { RpcSession } from "../drivers/rpc.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
-import { calls, edit, formats, signIn, toolsRun } from "./support.ts";
+import { edit, formats, history, signIn, toolsRun } from "./support.ts";
 
 const NATIVE = "acme/native";
 const PLAIN = "acme/plain";
@@ -64,8 +64,7 @@ function read(bench: Bench, id: string): ToolCall {
   return { id, name: "read", arguments: { path: "other.txt" } };
 }
 
-/** The same facts for every request that arrived. */
-const history = ({ requests }: { requests: MessageFacts[] }) => requests.map(calls);
+/** How each request offers the two tools. */
 const offers = ({ requests }: { requests: MessageFacts[] }) => requests.map(formats);
 
 for (const [name, model, native, format, state] of [

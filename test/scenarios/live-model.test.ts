@@ -5,7 +5,6 @@ import { type Bench, type Channel, type ChannelModel, startBench } from "../benc
 import { ENHANCED_CATALOG } from "../bench/proxy.ts";
 import type { MessageFacts } from "../bench/record.ts";
 import type { Upstream } from "../bench/upstream.ts";
-import { writePlugin } from "../drivers/fixtures.ts";
 import type { OmpProfile, RpcSession } from "../drivers/index.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
 import {
@@ -262,17 +261,15 @@ async function open(
   {
     args = [],
     settings,
-    plugin,
-  }: { args?: string[]; settings?: Record<string, unknown>; plugin?: string } = {},
+    extension,
+  }: { args?: string[]; settings?: Record<string, unknown>; extension?: (omp: OmpProfile) => string } = {},
 ) {
   const bench = await s.use(startBench({ channels: [{ kind: "chat", name: "moonshot", models: [model] }] }));
   const omp = await s.omp({ settings });
+  // OMP calls the extensions in this directory before the installed ones.
+  if (extension) await omp.writeAgentFile("extensions/other.ts", extension(omp));
   await signIn(omp, bench);
   bench.reset();
-  if (plugin) {
-    const path = await writePlugin(join(omp.root, "plugin"), "plugin", plugin);
-    await omp.install({ kind: "directory", path });
-  }
   const tui = await s.use(omp.tui({ args: ["--model", `cliproxyapi/${model.alias}`, ...args] }));
   return { bench, omp, tui, upstream: bench.upstreams.chat };
 }
@@ -367,23 +364,23 @@ scenario("D8", "a new protocol applies at once while OMP only waits for backgrou
 });
 
 scenario("D8", "a result that is already there when a reply ends finds the new protocol", async (s) => {
-  // Another extension takes its time after the reply, and the command ends meanwhile. OMP tells extensions
-  // about the end of the reply only after that, when it is about to start the turn with the result.
+  // Another extension comes first and takes its time after each reply, so ours hears of the end only when OMP
+  // has long started the next turn. The command ends as soon as the reply is over.
   const { bench, omp, tui, upstream } = await open(s, WRITER, {
-    plugin: `
+    extension: ({ root, projectDir }) => `
       import { appendFileSync, writeFileSync } from "node:fs";
-      import { dirname, join } from "node:path";
-      const root = dirname(import.meta.dir);
-      const note = (type, more) =>
-        appendFileSync(join(root, "events.jsonl"), JSON.stringify({ type, at: Date.now(), ...more }) + "\\n");
+      const note = (event) => appendFileSync(${JSON.stringify(join(root, "events.txt"))}, event + "\\n");
+      let ended = false;
       export default (pi) => {
-        pi.on("message_end", async ({ message }) => {
-          if (message.role !== "assistant" || !JSON.stringify(message.content).includes("It is running")) return;
-          writeFileSync(join(root, "project", "done.txt"), "");
-          await new Promise((resolve) => setTimeout(resolve, 1_500));
+        pi.on("agent_end", async ({ awaitingAsyncWork }) => {
+          if (ended) return;
+          ended = true;
+          note(awaitingAsyncWork ? "pause" : "end");
+          writeFileSync(${JSON.stringify(join(projectDir, "done.txt"))}, "");
+          await new Promise((resolve) => setTimeout(resolve, 4_000));
+          note("told the others");
         });
-        pi.on("agent_start", () => note("start"));
-        pi.on("agent_end", ({ awaitingAsyncWork }) => note("end", { awaitingAsyncWork }));
+        pi.on("before_provider_request", () => note("request"));
       };`,
   });
   const release = Promise.withResolvers<void>();
@@ -402,14 +399,11 @@ scenario("D8", "a result that is already there when a reply ends finds the new p
 
   release.resolve();
   await tui.waitFor("The command is done");
-  await Bun.sleep(SETTLE_MS);
+  await Bun.sleep(5_000);
   expect(paths(bench)).toEqual([RESPONSES, RESPONSES, CHAT]);
   expect(await selections(omp)).toEqual([...selected, `cliproxyapi/${FALLBACK}`]);
   expect(tui.everShown(NOW_CHAT)).toBe(true);
   expect(tui.everShown("so nothing was sent")).toBe(false);
-  // OMP holds a result back for a second, so this one was there before the pause was announced.
-  const lines = (await readFile(join(omp.root, "events.jsonl"), "utf8")).trim().split("\n");
-  const [, pause, next] = lines.map((line) => JSON.parse(line));
-  expect([pause, next]).toMatchObject([{ type: "end", awaitingAsyncWork: true }, { type: "start" }]);
-  expect(next.at - pause.at).toBeLessThan(900);
+  const events = (await readFile(join(omp.root, "events.txt"), "utf8")).trim().split("\n");
+  expect(events).toEqual(["request", "request", "pause", "request", "told the others"]);
 });

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { deltaText, json, readStream, send } from "./client.ts";
 import { type Bench, DEFAULT_CHANNELS, startBench } from "./index.ts";
 import { ENHANCED_CATALOG, type MessageCut, OWNERSHIP_CATALOG } from "./proxy.ts";
+import { REASONING_STATE } from "./upstream.ts";
 
 const CODEX = "acme/coder";
 const CHAT = "acme/writer";
@@ -144,6 +145,30 @@ describe("normal operation", () => {
     const upstream = bench.upstreams[kind].requests[1]?.body?.turns.flatMap((turn) => turn.call ?? []) ?? [];
     expect(upstream).toHaveLength(2);
     expect(new Set(upstream).size).toBe(1);
+  });
+
+  test.each([
+    [CODEX, "codex", "/responses", true],
+    // Chat has no field for it.
+    [CHAT, "chat", "/chat/completions", false],
+    [CLAUDE, "claude", "/v1/messages", true],
+    [GEMINI, "gemini", "/v1beta/models/any:streamGenerateContent?alt=sse", true],
+  ] as const)("%s reasons before it answers", async (model, kind, path, hasState) => {
+    const upstream = bench.upstreams[kind];
+    const reply = {
+      ...{ reasoning: "step by step", text: "done" },
+      tools: [{ name: "lookup", arguments: { city: "Oslo" } }],
+    };
+    upstream.enqueue(reply, reply);
+    const { events } = await readStream(await ask(model));
+    const summary = events.filter(({ type }) => type === "response.reasoning_summary_text.delta");
+    expect(summary.map(({ delta }) => delta).join("")).toBe("step by step");
+    expect(deltaText(events)).toBe("done");
+    expect(events.at(-1).response.output.at(-1).type).toBe("function_call");
+
+    // What CLIProxyAPI makes of the state depends on the channel, so this asks the upstream itself.
+    const direct = await readStream(await send(upstream.url, path, "any", { model: "any", stream: true }));
+    expect(JSON.stringify(direct.events).includes(REASONING_STATE)).toBe(hasState);
   });
 
   test("a Codex channel passes a freeform tool call through", async () => {

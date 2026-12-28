@@ -294,6 +294,25 @@ test("during a reply the change waits until OMP does not continue it any more", 
   expect(session.selected).toEqual(["a"]);
 });
 
+test("a session that only waits for its background work takes over a change at once", async () => {
+  const { cpa, modelRegistry, model, refreshByOmp } = await connected();
+  const session = openSession(modelRegistry, { model: model("a") });
+  await session.emit("session_start");
+  await session.emit("agent_start");
+  await session.emit("agent_end", { willContinue: true, awaitingAsyncWork: true });
+  cpa.answer = () => list({ a: { context_window: 1000 } });
+  await refreshByOmp();
+  expect(session.selected).toEqual(["a"]);
+
+  // The work is done, and its result starts the next part of the reply.
+  await session.emit("agent_start");
+  cpa.answer = () => list({ a: { context_window: 2000 } });
+  await refreshByOmp();
+  expect(session.selected).toEqual(["a"]);
+  await session.emit("agent_end");
+  expect(session.selected).toEqual(["a", "a"]);
+});
+
 /** Longer than the extension waits if OMP is idle and no event has said why. */
 const QUIET = 700;
 
@@ -310,22 +329,8 @@ async function changedDuringReply() {
   await Bun.sleep(QUIET);
   expect(session.selected).toEqual([]);
   session.session.idle = true;
-  return { ...session, cpa, refreshByOmp };
+  return session;
 }
-
-test("while OMP only waits for background work, a change applies at once", async () => {
-  const { emit, selected, cpa, refreshByOmp } = await changedDuringReply();
-  const pause = { willContinue: true, awaitingAsyncWork: true };
-  await emit("agent_end", pause);
-  expect(selected).toEqual(["a"]);
-  cpa.answer = () => list({ a: { context_window: 2000 } });
-  await refreshByOmp();
-  expect(selected).toEqual(["a", "a"]);
-  // The turn that brings the result, and the end of all.
-  await emit("agent_start");
-  await emit("agent_end");
-  expect(selected).toEqual(["a", "a"]);
-});
 
 test("a change does not wait for the announcement that a reply is over", async () => {
   const { emit, selected } = await changedDuringReply();

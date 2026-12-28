@@ -135,8 +135,8 @@ export const notices = (frames: RpcFrame[]): string[] =>
   frames.filter(({ method }) => method === "notify").map(({ message }) => String(message));
 
 /**
- * A call of OMP's edit tool, which has a grammar. It adds a line after the line "first" of `note.txt`, so
- * running it twice would show.
+ * A call of OMP's edit tool, which has a grammar. It adds a line after "first" in note.txt, and running it
+ * twice would add the line twice.
  */
 export function edit(bench: Bench, id: string, native: boolean, line: string): ToolCall {
   bench.labels.name(id, id);
@@ -155,3 +155,6 @@ export const formats = ({ body }: Pick<MessageFacts, "body">): Record<string, st
       name === "edit" || name === "read" ? [[name, type]] : [],
     ),
   );
+
+/** Calls and results of the conversation in every request, in order. */
+export const history = ({ requests }: Pick<Bench["proxy"], "requests">) => requests.map(calls);
