@@ -17,6 +17,14 @@ const COMPARED = [
 const isSame = (one: Model, other: Model) =>
   COMPARED.every((field) => Bun.deepEquals(one[field], other[field]));
 
+const CHECK_MS = 100;
+/**
+ * How long OMP has to be idle before a reply counts as over although no event has said so. Longer than OMP
+ * needs to announce that it repeats a request, and well below the second for which it holds back the result of
+ * background work.
+ */
+const QUIET_MS = 300;
+
 /** Keeps the selected model of one main session equal to the model of the same ID in OMP's list. */
 export class CurrentModel {
   readonly #pi: ExtensionAPI;
@@ -24,7 +32,10 @@ export class CurrentModel {
   readonly #ctx: ExtensionContext;
   #queue = Promise.resolve();
   #replying = false;
+  /** OMP is going to continue the reply by itself. It can be idle until then. */
+  #continuing = false;
   #isDue = false;
+  #isWatching = false;
   #isClosed = false;
   /** What OMP was given last. */
   #given: Model | undefined;
@@ -46,12 +57,18 @@ export class CurrentModel {
 
   replyStarted(): void {
     this.#replying = true;
+    this.#continuing = false;
+  }
+
+  replyContinues(): void {
+    this.#continuing = true;
   }
 
   /** The reply is over, and OMP does not continue it by itself. */
   replyEnded(): void {
     // The next message can have started before this event arrived.
     this.#replying = !this.#ctx.isIdle();
+    this.#continuing = false;
   }
 
   /** Do now what had to wait for the end of a reply. */
@@ -67,7 +84,8 @@ export class CurrentModel {
     const { model, modelRegistry } = this.#ctx;
     if (this.#isClosed) return;
     this.#isDue = this.#replying || !this.#ctx.isIdle();
-    if (this.#isDue || model?.provider !== PROVIDER_ID) return;
+    if (this.#isDue) return void this.#watch();
+    if (model?.provider !== PROVIDER_ID) return;
     const listed = modelRegistry.getProviderModels(PROVIDER_ID).find(({ id }) => id === model.id);
     if (!listed) return this.#reportMissing(model);
     this.#reported = undefined;
@@ -87,6 +105,24 @@ export class CurrentModel {
         levels: levelChange(level, this.#pi.getThinkingLevel()),
       }),
     );
+  }
+
+  /**
+   * Do what is due as soon as OMP is idle, if no event leads to it before. The end of a reply can be announced
+   * so late that a turn with the result of background work starts at the same time. After a change of the
+   * protocol that turn would be refused.
+   */
+  async #watch(): Promise<void> {
+    if (this.#isWatching) return;
+    this.#isWatching = true;
+    for (let quiet = 0; this.#isDue && !this.#isClosed && quiet < QUIET_MS; ) {
+      await Bun.sleep(CHECK_MS);
+      quiet = this.#ctx.isIdle() && !this.#continuing ? quiet + CHECK_MS : 0;
+    }
+    this.#isWatching = false;
+    if (!this.#isDue || this.#isClosed) return;
+    this.#replying = false;
+    await this.update();
   }
 
   #reportMissing(model: Model): void {

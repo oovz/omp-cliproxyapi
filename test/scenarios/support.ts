@@ -1,6 +1,8 @@
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import type { Bench } from "../bench/index.ts";
+import type { MessageFacts } from "../bench/record.ts";
+import type { ToolCall } from "../bench/upstream.ts";
 import type { OmpProfile, RpcFrame } from "../drivers/index.ts";
 
 /** Files of the extension in the agent directory. */
@@ -88,6 +90,20 @@ export function ageModels(omp: OmpProfile, minutes = 180) {
   }
 }
 
+/**
+ * The models that OMP recorded in its conversations, in order. It adds one for every selection, also of the
+ * same model. All conversations of the profile, or only that with this ID.
+ */
+export async function selections(omp: OmpProfile, sessionId = ""): Promise<string[]> {
+  const files = new Bun.Glob(`**/*${sessionId}*.jsonl`).scan({ cwd: omp.agentDir, absolute: true });
+  const texts = await Promise.all((await Array.fromAsync(files)).map((path) => Bun.file(path).text()));
+  return texts
+    .flatMap((text) => text.trim().split("\n"))
+    .map((line) => JSON.parse(line))
+    .filter(({ type }) => type === "model_change")
+    .map(({ model }) => String(model));
+}
+
 /** Wait until the proxy has seen this many requests. */
 export async function requested(bench: Bench, count: number) {
   const deadline = Date.now() + 10_000;
@@ -117,3 +133,25 @@ export function toolsRun(frames: RpcFrame[]): string[] {
 /** What the user was told while OMP wrote these frames. */
 export const notices = (frames: RpcFrame[]): string[] =>
   frames.filter(({ method }) => method === "notify").map(({ message }) => String(message));
+
+/**
+ * A call of OMP's edit tool, which has a grammar. It adds a line after the line "first" of `note.txt`, so
+ * running it twice would show.
+ */
+export function edit(bench: Bench, id: string, native: boolean, line: string): ToolCall {
+  bench.labels.name(id, id);
+  const input = ["@@:open note.txt", "@@:find", "first", "@@:after", line].join("\n");
+  return { id, name: "edit", ...(native ? { input } : { arguments: { input } }) };
+}
+
+/** Calls and results of the conversation in a request, in order. */
+export const calls = ({ body }: Pick<MessageFacts, "body">): string[] =>
+  (body?.turns ?? []).flatMap(({ kind, call }) => (call ? [`${kind} ${call}`] : []));
+
+/** How a request offers a tool with a grammar and one without. */
+export const formats = ({ body }: Pick<MessageFacts, "body">): Record<string, string> =>
+  Object.fromEntries(
+    (body?.tools ?? []).flatMap(({ type, name }) =>
+      name === "edit" || name === "read" ? [[name, type]] : [],
+    ),
+  );

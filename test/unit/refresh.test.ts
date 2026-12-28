@@ -203,6 +203,48 @@ test.each<[string, object]>([
   expect(session.selected).toEqual(["a"]);
 });
 
+test.each<[string, string, string | undefined, number]>([
+  ["WebSockets", "prefer_websockets", "websockets", 0],
+  ["native grammar tools", "supports_openai_grammar_tools", "grammarTools", 0],
+  ["thinking level updates", "supports_reasoning_effort_updates", undefined, 1],
+])(
+  "when only %s are withdrawn and restored, nothing else changes",
+  async (_name, field, flag, selections) => {
+    const { cpa, modelRegistry, model, refreshByOmp } = await connected();
+    const all = {
+      ...{ prefer_websockets: true, supports_openai_grammar_tools: true },
+      ...{ supports_reasoning_effort_updates: true, ...LEVELS("low", "high") },
+    };
+    cpa.answer = () => list({ a: all });
+    await refreshByOmp();
+    const session = openSession(modelRegistry, { model: model("a") });
+    await session.emit("session_start");
+    const known = () => {
+      const { api, thinking, input, contextWindow, maxTokens, compat } = session.session.model as Model;
+      const row = profile.json(SNAPSHOT).rows.a;
+      return { row, model: { api, thinking, input, contextWindow, maxTokens }, compat };
+    };
+    const before = known();
+    expect(before.row).toMatchObject({ websockets: true, grammarTools: true });
+    expect(before.compat).toMatchObject({ supportsConfigurationUpdate: true });
+
+    cpa.answer = () => list({ a: { ...all, [field]: false } });
+    await refreshByOmp();
+    // Whether the next request uses the first two is decided by the snapshot alone, so OMP has nothing to select.
+    expect(known()).toEqual({
+      ...before,
+      row: { ...before.row, ...(flag ? { [flag]: false } : {}) },
+      compat: { ...before.compat, supportsConfigurationUpdate: flag !== undefined } as typeof before.compat,
+    });
+    expect(session.selected).toHaveLength(selections);
+
+    cpa.answer = () => list({ a: all });
+    await refreshByOmp();
+    expect(known()).toEqual(before);
+    expect(session.selected).toHaveLength(2 * selections);
+  },
+);
+
 test("values that OMP fits to the session cause neither repeated selections nor a notice", async () => {
   const { modelRegistry, model, refreshByOmp } = await connected();
   const adopt = (next: Model) => ({ ...next, contextWindow: 5 });
@@ -240,6 +282,7 @@ test("during a reply the change waits until OMP does not continue it any more", 
   session.session.idle = true;
   await session.emit("agent_end", { willContinue: true });
   await refreshByOmp();
+  await Bun.sleep(QUIET);
   expect(session.selected).toEqual([]);
 
   // The end of a reply can arrive when the next one is already running.
@@ -249,6 +292,67 @@ test("during a reply the change waits until OMP does not continue it any more", 
   session.session.idle = true;
   await session.emit("agent_end");
   expect(session.selected).toEqual(["a"]);
+});
+
+/** Longer than the extension waits if OMP is idle and no event has said why. */
+const QUIET = 700;
+
+/** A session with a change that arrived during a reply. OMP is idle now. */
+async function changedDuringReply() {
+  const { cpa, modelRegistry, model, refreshByOmp } = await connected();
+  const session = openSession(modelRegistry, { model: model("a") });
+  await session.emit("session_start");
+  session.session.idle = false;
+  await session.emit("agent_start");
+  cpa.answer = () => list({ a: { context_window: 1000 } });
+  await refreshByOmp();
+  // However long the reply takes.
+  await Bun.sleep(QUIET);
+  expect(session.selected).toEqual([]);
+  session.session.idle = true;
+  return { ...session, cpa, refreshByOmp };
+}
+
+test("while OMP only waits for background work, a change applies at once", async () => {
+  const { emit, selected, cpa, refreshByOmp } = await changedDuringReply();
+  const pause = { willContinue: true, awaitingAsyncWork: true };
+  await emit("agent_end", pause);
+  expect(selected).toEqual(["a"]);
+  cpa.answer = () => list({ a: { context_window: 2000 } });
+  await refreshByOmp();
+  expect(selected).toEqual(["a", "a"]);
+  // The turn that brings the result, and the end of all.
+  await emit("agent_start");
+  await emit("agent_end");
+  expect(selected).toEqual(["a", "a"]);
+});
+
+test("a change does not wait for the announcement that a reply is over", async () => {
+  const { emit, selected } = await changedDuringReply();
+  await Bun.sleep(QUIET);
+  expect(selected).toEqual(["a"]);
+  await emit("agent_end", { willContinue: true, awaitingAsyncWork: true });
+  await emit("agent_start");
+  await emit("agent_end");
+  expect(selected).toEqual(["a"]);
+});
+
+test("a change waits while OMP waits to repeat a request", async () => {
+  const { emit, selected } = await changedDuringReply();
+  await emit("auto_retry_start");
+  await Bun.sleep(QUIET);
+  await emit("agent_end", { willContinue: true });
+  await emit("agent_start");
+  expect(selected).toEqual([]);
+  await emit("agent_end");
+  expect(selected).toEqual(["a"]);
+});
+
+test("a closed session does nothing more, also with a change that had to wait", async () => {
+  const { emit, selected } = await changedDuringReply();
+  await emit("session_shutdown");
+  await Bun.sleep(QUIET);
+  expect(selected).toEqual([]);
 });
 
 test("a reply that ends because the user leaves the conversation does not block later changes", async () => {

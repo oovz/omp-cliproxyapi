@@ -9,6 +9,7 @@ import { PLACEHOLDER_BASE_URL, PROVIDER_ID } from "../../src/identity.ts";
 import { createBinding } from "../../src/profile/binding.ts";
 import { responses } from "../../src/protocols/responses.ts";
 import { stream } from "../../src/provider/stream.ts";
+import { readAll } from "../bench/http.ts";
 import { Handshake, type Receiver, startReceiver } from "./receiver.ts";
 import { CONFIG, KEY, SNAPSHOT, useEmptyProfile, useSession } from "./support.ts";
 
@@ -41,9 +42,9 @@ afterEach(() => {
 });
 
 /** What a completed sign-in and refresh leave in the profile. */
-function connect(root: string, websockets = true) {
+function connect(root: string, websockets = true, grammarTools = false) {
   const binding = createBinding(root, KEY);
-  const rows = { [MODEL]: { api: "openai-responses", websockets, grammarTools: false } };
+  const rows = { [MODEL]: { api: "openai-responses", websockets, grammarTools } };
   profile.write(CONFIG, { baseUrl: root, binding });
   profile.write(SNAPSHOT, { digest: binding.digest, mode: "default", fetchedAt: "2026-01-01", rows });
 }
@@ -252,3 +253,128 @@ test("cancelling during the handshake sends nothing else and is not an error", a
   expect(kinds(cpa)).toEqual(["handshake"]);
   expect(session.notices).toEqual([]);
 });
+
+const EDIT = {
+  ...{
+    name: "edit",
+    description: "",
+    parameters: { type: "object", properties: { input: { type: "string" } } },
+  },
+  customFormat: { syntax: "lark", definition: "start: /.+/" },
+};
+const NATIVE_CALL = {
+  ...{ id: "ctc_1", type: "custom_tool_call", call_id: "call-1", name: "edit" },
+  ...{ status: "completed", input: "change" },
+};
+const LEVELS = { supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }] };
+const ALL = { websockets: true, grammarTools: true, updates: true };
+
+/** What a request says about the three capabilities, and what it needs for that. */
+function facts({ upgrade, body }: { upgrade: boolean; body: string }) {
+  const { tools, reasoning, input, previous_response_id } = JSON.parse(body) as {
+    previous_response_id?: string;
+    tools: { type: string }[];
+    reasoning: { effort: string };
+    input: { type?: string; reasoning?: { effort: string } }[];
+  };
+  return {
+    transport: upgrade ? "WebSocket" : "SSE",
+    /** The reply that the service should go on from. Without one, the request has the whole conversation. */
+    after: previous_response_id,
+    tool: tools[0]?.type,
+    calls: input.flatMap(({ type }) =>
+      type?.includes("tool_call") || type?.includes("function_call") ? [type] : [],
+    ),
+    level: reasoning.effort,
+    updates: input.flatMap(({ type, reasoning }) =>
+      type === "configuration_update" ? [reasoning?.effort] : [],
+    ),
+  };
+}
+
+const NATIVE = ["custom_tool_call", "custom_tool_call_output"];
+const FUNCTION = ["function_call", "function_call_output"];
+const ON = { transport: "WebSocket", tool: "custom", level: "low" };
+
+// A conversation with a native call at low, a message at high while one capability is withdrawn, and one more
+// after it came back. Each request then differs from the usual one only in that capability.
+test.each([
+  // A request over SSE has the whole conversation. The open WebSocket then only needs what it has missed.
+  [
+    "websockets",
+    { ...ON, transport: "SSE", calls: NATIVE, updates: ["high"] },
+    { ...ON, after: "r2", calls: [], updates: ["high"] },
+  ],
+  // The old call is converted, and the service must not go on with the native one that it has seen before.
+  [
+    "grammarTools",
+    { ...ON, tool: "function", calls: FUNCTION, updates: ["high"] },
+    { ...ON, calls: NATIVE, updates: ["high"] },
+  ],
+  [
+    "updates",
+    { ...ON, level: "high", calls: NATIVE, updates: [] },
+    { ...ON, calls: NATIVE, updates: ["high"] },
+  ],
+] as const)(
+  "a conversation goes on when only %s is withdrawn, and when it is restored",
+  async (name, ...expected) => {
+    const received: { upgrade: boolean; body: string }[] = [];
+    const answer = (upgrade: boolean, body: string) => {
+      const number = received.push({ upgrade, body });
+      if (number > 1) return reply(`r${number}`);
+      return [
+        { type: "response.output_item.added", output_index: 0, item: { ...NATIVE_CALL, input: "" } },
+        { type: "response.output_item.done", output_index: 0, item: NATIVE_CALL },
+        { type: "response.completed", response: { id: "r1", status: "completed", output: [NATIVE_CALL] } },
+      ];
+    };
+    await using cpa = await startReceiver({
+      async answer(request, response) {
+        if (response instanceof Handshake) return response.accept((text) => answer(true, text));
+        const events = answer(false, (await readAll(request)).toString());
+        response.writeHead(200, { "content-type": "text/event-stream" });
+        for (const event of events)
+          response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+      },
+    });
+
+    const options = { ...conversation(), apiKey: () => KEY };
+    const messages: Context["messages"] = [];
+    const say = async (capabilities: typeof ALL, level: string, message: Context["messages"][number]) => {
+      connect(cpa.url, capabilities.websockets, capabilities.grammarTools);
+      const row = modelRow(
+        MODEL,
+        { ...LEVELS, supports_reasoning_effort_updates: capabilities.updates },
+        responses,
+      );
+      const model = buildModel({ ...row, provider: PROVIDER_ID, baseUrl: PLACEHOLDER_BASE_URL } as never);
+      messages.push(message);
+      const context = { messages: [...messages], tools: [EDIT] } as Context;
+      const answer = await streamSimple(model as Model<Api>, context, {
+        ...options,
+        reasoning: level as SimpleStreamOptions["reasoning"],
+      }).result();
+      expect(answer.errorMessage).toBeUndefined();
+      messages.push(answer);
+      return answer;
+    };
+    const user = (content: string) => ({ role: "user", content, timestamp: 0 }) as const;
+
+    const { content } = await say(ALL, "low", user("Change it"));
+    const [call] = content;
+    if (call?.type !== "toolCall") throw new Error("The reply contains no tool call");
+    await say(ALL, "low", {
+      ...{ role: "toolResult", toolCallId: call.id, toolName: "edit", isError: false, timestamp: 0 },
+      content: [{ type: "text", text: "Done" }],
+    });
+    await say({ ...ALL, [name]: false }, "high", user("Go on"));
+    await say(ALL, "high", user("Thanks"));
+    expect(received.map(facts)).toEqual([
+      { ...ON, calls: [], updates: [] },
+      { ...ON, after: "r1", calls: ["custom_tool_call_output"], updates: [] },
+      ...expected,
+    ] as never);
+    expect(kinds(cpa)).toEqual(name === "websockets" ? ["handshake", "request"] : ["handshake"]);
+  },
+);
