@@ -12,8 +12,12 @@ export interface SubagentTeamOptions {
   count: number;
   /** Tools they may use. */
   tools: string[];
-  /** Reasoning level they ask for. */
+  /** Model they use, as `provider/model`. By default that of the main session. */
+  model?: string;
+  /** Reasoning level they ask for. OMP never goes above that of the main session. */
   thinking?: string;
+  /** Level that each of them changes to with its first tool call, within its own session. */
+  thenThinking?: string;
   /** Let the main model go on at once. OMP tells it later, in a turn of its own, how each subagent ended. */
   background?: boolean;
 }
@@ -39,7 +43,8 @@ let teams = 0;
  *
  * Install the team, let the mock upstream answer through `reply`, and send `prompt` as the user. The main
  * model then starts all subagents in one tool call, which ends when the last one is finished, unless they run
- * in the background. No subagent gets an answer before all of them have asked, so they really are simultaneous.
+ * in the background. No subagent asks before all of them exist, or gets an answer before all have asked, so
+ * they really are simultaneous.
  *
  * Provider hooks always run on the main thread, so a hook cannot tell where a subagent lives. `placements`
  * asks the subagent sessions themselves.
@@ -75,6 +80,7 @@ export class SubagentTeam {
         `name: ${agent}`,
         "description: Test subagent",
         `tools: ${options.tools.join(", ")}`,
+        ...(options.model ? [`model: ${options.model}`] : []),
         ...(options.thinking ? [`thinking-level: ${options.thinking}`] : []),
         // The tool call then waits for the subagents, so one user turn covers the whole team.
         ...(options.background ? [] : ["blocking: true"]),
@@ -89,15 +95,27 @@ export class SubagentTeam {
     await writePlugin(
       plugin,
       `${agent}-witness`,
-      `import { appendFileSync } from "node:fs";
-      export default (pi) => pi.on("session_start", (_event, ctx) => {
-        if (ctx.agent.name !== ${JSON.stringify(agent)}) return;
-        appendFileSync(${JSON.stringify(team.#sightings)}, JSON.stringify({
-          agent: ctx.agent.id,
-          sessionId: ctx.sessionManager.getSessionId(),
-          mainThread: Bun.isMainThread,
-        }) + "\\n");
-      });`,
+      `import { appendFileSync, readFileSync } from "node:fs";
+      const sightings = ${JSON.stringify(team.#sightings)};
+      const level = ${JSON.stringify(options.thenThinking ?? null)};
+      export default (pi) => {
+        const isMember = (ctx) => ctx.agent.name === ${JSON.stringify(agent)};
+        pi.on("session_start", async (_event, ctx) => {
+          if (!isMember(ctx)) return;
+          appendFileSync(sightings, JSON.stringify({
+            agent: ctx.agent.id,
+            sessionId: ctx.sessionManager.getSessionId(),
+            mainThread: Bun.isMainThread,
+          }) + "\\n");
+          // OMP waits for this before the first request. A subagent that is refused at once would otherwise
+          // be gone before the last one starts, and then none of them needs a worker thread.
+          while (readFileSync(sightings, "utf8").split("\\n").length <= ${options.count}) await Bun.sleep(20);
+        });
+        // OMP waits for this before it runs the tool, so the next request already has the new level.
+        if (level) pi.on("tool_call", (_event, ctx) => {
+          if (isMember(ctx)) pi.setThinkingLevel(level);
+        });
+      };`,
     );
     await omp.install({ kind: "directory", path: plugin });
     return team;
@@ -108,14 +126,13 @@ export class SubagentTeam {
    * what a subagent gets for its first, second, ... request (`turn` starts at 1).
    */
   reply(call: IncomingCall, subagent: (name: string, turn: number) => Reply): Reply | undefined {
-    const body = JSON.stringify(call.body);
-    if (body.includes(this.prompt)) {
+    if (JSON.stringify(call.body).includes(this.prompt)) {
       if (this.#requested) return undefined;
       this.#requested = true;
       return { tools: [{ name: "task", arguments: this.#tasks() }] };
     }
-    const name = this.names.find((candidate) => body.includes(assignment(candidate)));
-    if (!name) return undefined;
+    const name = subagentOf(call.body);
+    if (!name || !this.names.includes(name)) return undefined;
     const turn = (this.#turns.get(name) ?? 0) + 1;
     this.#turns.set(name, turn);
     if (this.#turns.size === this.names.length) this.#start.resolve();
@@ -155,5 +172,15 @@ export class SubagentTeam {
   }
 }
 
-/** Ends with a delimiter, so that the first name is not found in the tenth. */
 const assignment = (name: string) => `Assignment for ${name}.`;
+
+/**
+ * Name of the subagent that sent a request with this body, undefined for the main session. On a WebSocket
+ * only the first message shows it, because later ones contain only what is new.
+ */
+export function subagentOf(body: unknown): string | undefined {
+  const text = JSON.stringify(body) ?? "";
+  // The main session has all assignments in its history.
+  if (/Start team\d+ now\./.test(text)) return undefined;
+  return /Assignment for (team\d+-\d+)\./.exec(text)?.[1];
+}

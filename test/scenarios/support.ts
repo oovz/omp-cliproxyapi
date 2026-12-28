@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Bench } from "../bench/index.ts";
 import type { MessageFacts } from "../bench/record.ts";
 import type { ToolCall } from "../bench/upstream.ts";
-import type { OmpProfile, RpcFrame } from "../drivers/index.ts";
+import type { OmpProfile, RpcFrame, RpcSession } from "../drivers/index.ts";
 
 /** Files of the extension in the agent directory. */
 export const CONFIG = "omp-cliproxyapi.json";
@@ -158,3 +158,13 @@ export const formats = ({ body }: Pick<MessageFacts, "body">): Record<string, st
 
 /** Calls and results of the conversation in every request, in order. */
 export const history = ({ requests }: Pick<Bench["proxy"], "requests">) => requests.map(calls);
+
+/** Run a command of the extension and return what it told the user. */
+export const command = async (rpc: RpcSession, text: string) => notices((await rpc.prompt(text)).frames);
+
+/** Change the address to that of the port `team`, and the key to the second one. */
+export async function moveToTeam(rpc: RpcSession, bench: Bench) {
+  rpc.onDialog(WHICH_KEY, { value: NEW });
+  rpc.onDialog(KEY_QUESTION, { value: bench.keys.secondary });
+  return command(rpc, `/cpa url ${bench.proxy.url("team")}`);
+}

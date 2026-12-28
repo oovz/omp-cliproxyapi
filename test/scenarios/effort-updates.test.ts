@@ -1,39 +1,12 @@
 import { expect } from "bun:test";
 import { type ChannelModel, startBench } from "../bench/index.ts";
 import { ENHANCED_CATALOG } from "../bench/proxy.ts";
-import type { Labels, MessageFacts } from "../bench/record.ts";
+import type { MessageFacts } from "../bench/record.ts";
 import { scenario } from "../runner/scenario.ts";
-import { notices, signIn } from "./support.ts";
+import { baseline, effective, history, items, UPDATE, updates } from "./effort.ts";
+import { notices, signIn, WEBSOCKETS } from "./support.ts";
 
-const WEBSOCKETS = "providers.openaiResponsesWebsockets";
-const UPDATE = "configuration_update";
 const LEVELS = ["low", "high", "high"];
-
-/** One fact for each item of the history: the level of an update, or a label of the whole item. */
-function history(body: unknown, labels: Labels) {
-  const { input = [], tools = [] } = (body ?? {}) as {
-    input?: { type?: string; reasoning?: { effort: string } }[];
-    tools?: unknown[];
-  };
-  const items = input.map((item, index) => [
-    `item${index}`,
-    item.type === UPDATE
-      ? `${UPDATE}:${item.reasoning?.effort}`
-      : labels.of("item", JSON.stringify({ ...item, id: undefined, status: undefined })),
-  ]);
-  return {
-    ...Object.fromEntries(items),
-    tools: tools.length > 0 ? labels.of("tools", JSON.stringify(tools)) : null,
-  };
-}
-
-const items = ({ probe }: MessageFacts) =>
-  Object.entries(probe).flatMap(([name, fact]) => (name.startsWith("item") ? [String(fact)] : []));
-const updates = (message: MessageFacts) => items(message).filter((item) => item.startsWith(UPDATE));
-/** The level named for the whole request. */
-const baseline = ({ body }: MessageFacts) => body?.effort;
-/** The level in force for the newest message. */
-const effective = (message: MessageFacts) => updates(message).at(-1)?.split(":")[1] ?? baseline(message);
 
 interface Case {
   name: string;
