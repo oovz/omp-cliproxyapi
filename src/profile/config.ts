@@ -26,6 +26,10 @@ export function readConfig(): Config {
   return { baseUrl: root(baseUrl), routeByModelFamily, binding };
 }
 
+/** Whether the connection and the routing are still as they were read before. */
+export const isUnchanged = (now: Config, before: Config): boolean =>
+  Bun.deepEquals(now.binding, before.binding) && now.routeByModelFamily === before.routeByModelFamily;
+
 /**
  * Change some settings and keep everything else in the file, unknown fields included.
  * Call it inside `withProfileLock`. The result puts the previous file back.

@@ -8,7 +8,7 @@ const PORT_WAIT_MS = 60_000;
 export type Delay = number | Promise<unknown>;
 
 /** Waits, but gives up as soon as the caller disconnects. Returns whether the caller is still there. */
-export async function waitWhileOpen(delay: Delay, response: ServerResponse): Promise<boolean> {
+export async function waitWhileOpen(delay: Delay, response: ServerResponse | Socket): Promise<boolean> {
   if (response.destroyed) return false;
   const { promise: closed, resolve: close } = Promise.withResolvers<void>();
   response.once("close", close);
@@ -35,7 +35,7 @@ export async function readAll(request: IncomingMessage): Promise<Buffer> {
 }
 
 /** Time for the client to read what was sent. Some discard it if the connection ends at the same moment. */
-const READ_MS = 50;
+export const READ_MS = 50;
 
 /** Sends what was written so far, then closes the connection without finishing the response. */
 export function cutAfterFlush(response: ServerResponse): void {

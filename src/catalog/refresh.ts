@@ -26,7 +26,7 @@ interface Published {
   models: ModelRow[];
 }
 
-/** OMP refreshes right after a sign-in. Catalogs older than this were left behind by one that it did not finish. */
+/** OMP refreshes right after a sign-in or a change of routing. Catalogs older than this were left behind by one that it did not finish. */
 const PREPARED_FOR_MS = 30_000;
 
 const state = processState("refresh", () => ({
@@ -38,7 +38,7 @@ const state = processState("refresh", () => ({
   /** The answer to the next refresh, in place of a request. */
   repeated: undefined as Published | undefined,
   /** Why the last refresh of this connection failed. Undefined if it did not. */
-  failure: undefined as { digest: string; error: unknown } | undefined,
+  failure: undefined as { connection: Connection; error: unknown } | undefined,
   /** Running calls of `quietly`. */
   quiet: 0,
 }));
@@ -46,9 +46,9 @@ const state = processState("refresh", () => ({
 const refreshId = ({ digest, mode }: Connection) => `${digest}/${mode}`;
 
 /**
- * Hand over catalogs that were just fetched to verify a connection. OMP starts a refresh after every
- * sign-in, and that one uses them in place of another request. Call it before the connection is saved,
- * because any session can start that refresh from then on. The result takes everything back if saving fails.
+ * Hand over catalogs that were just fetched to verify a connection or to change its routing. The refresh that
+ * follows uses them in place of another request. Call it before the settings are saved, because any session can
+ * start that refresh from then on. The result takes everything back if saving fails.
  */
 export function prepareRefresh(
   connection: Connection,
@@ -72,8 +72,11 @@ function takePrepared(connection: Connection): Prepared | undefined {
 }
 
 /** Why the last refresh of this connection in this process failed, or undefined if it did not. */
-export function lastFailure({ digest }: Pick<Connection, "digest">): unknown {
-  return state.failure?.digest === digest ? state.failure.error : undefined;
+export function lastFailure({ digest, mode }: Connection): unknown {
+  const { connection, error } = state.failure ?? {};
+  if (connection?.digest !== digest) return undefined;
+  // A rejected key is rejected for both ways of routing.
+  return connection.mode === mode || isKeyRejection(error) ? error : undefined;
 }
 
 /**
@@ -133,20 +136,30 @@ async function refresh(connection: Connection, key: string): Promise<ModelRow[]>
   const prepared = takePrepared(connection);
   try {
     const models =
-      (prepared && (await publish(connection, prepared.catalogs, { onlyFirst: true }))) ??
+      (prepared && (await publish(connection, prepared.catalogs, { unlessNewer: true }))) ??
       (await publish(connection, await fetchCatalogs(connection, key, sameConnection(connection))));
     if (lastFailure(connection)) state.failure = undefined;
     prepared?.report({ models: models.length }, connection);
     return models;
   } catch (error) {
-    // Other failures keep the last snapshot in use. A rejected key must not live on through it.
-    if (isKeyRejection(error)) await whileCurrent(connection, deleteSnapshot);
+    if (isKeyRejection(error)) await stopAfterRejection(connection, error);
     // A late failure says nothing about the connection or the mode that replaced this one.
-    if (isCurrent(connection)) state.failure = { digest: connection.digest, error };
+    else if (isCurrent(connection)) state.failure = { connection, error };
     if (prepared) prepared.report({ error }, connection);
     else announceStop(connection, error);
     throw error;
   }
+}
+
+/**
+ * CLIProxyAPI rejected the key while a list was fetched. Other failures keep the last snapshot in use, but a
+ * rejected key must not live on through it.
+ */
+export async function stopAfterRejection(connection: Connection, error: unknown): Promise<void> {
+  await whileCurrent(connection, async () => {
+    await deleteSnapshot();
+    state.failure = { connection, error };
+  });
 }
 
 /**
@@ -158,21 +171,22 @@ function announceStop(connection: Connection, error: unknown): void {
   notify(catalogText.refreshFailed(explain(error), "none"));
 }
 
-/** With `onlyFirst`, a connection that already has a list keeps it, and the result is undefined. */
+/** With `unlessNewer`, a newer list for the same connection and mode stays, and the result is undefined. */
 function publish(connection: Connection, catalogs: Catalogs): Promise<ModelRow[]>;
 function publish(
   connection: Connection,
   catalogs: Catalogs,
-  options: { onlyFirst: true },
+  options: { unlessNewer: true },
 ): Promise<ModelRow[] | undefined>;
-async function publish(connection: Connection, catalogs: Catalogs, { onlyFirst = false } = {}) {
+async function publish(connection: Connection, catalogs: Catalogs, { unlessNewer = false } = {}) {
   const { digest, mode } = connection;
   const { models, rows } = describeCatalogs(catalogs);
   const snapshot = { digest, mode, fetchedAt: catalogs.fetchedAt, rows };
   let keptOther = false;
   const current = await whileCurrent(connection, async () => {
-    // Every sign-in has a digest of its own, so a list that is already there was fetched after it.
-    keptOther = onlyFirst && readSnapshot(digest) !== undefined;
+    // Another process can have refreshed since these catalogs were fetched.
+    const saved = unlessNewer ? readSnapshot(digest) : undefined;
+    keptOther = saved?.mode === mode && saved.fetchedAt > catalogs.fetchedAt;
     if (keptOther) return;
     await writeSnapshot(snapshot);
     state.published = { snapshot, models };
@@ -194,7 +208,8 @@ function whileCurrent(connection: Connection, action: () => Promise<void>): Prom
   });
 }
 
-const fits = ({ digest, mode }: Connection, config: Config) =>
+/** Whether the settings still name this connection and this mode. */
+export const fits = ({ digest, mode }: Connection, config: Config) =>
   config.binding?.digest === digest && routingMode(config) === mode;
 
 function isCurrent(connection: Connection): boolean {

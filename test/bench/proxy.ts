@@ -7,8 +7,9 @@ import {
 } from "node:http";
 import { createServer as createTlsServer } from "node:https";
 import { connect, type Socket } from "node:net";
-import { cutAfterFlush, type Delay, listen, readAll, sendBody, waitWhileOpen } from "./http.ts";
-import type { Recorder, RequestRecord } from "./record.ts";
+import { EXTENSIONS_HEADER, MessageReader, rawHead } from "./frames.ts";
+import { cutAfterFlush, type Delay, listen, READ_MS, readAll, sendBody, waitWhileOpen } from "./http.ts";
+import type { MessageFacts, Recorder, RequestRecord } from "./record.ts";
 
 export interface ProxyPort {
   name: string;
@@ -35,6 +36,11 @@ export interface Injection {
   method?: string;
   /** Path and query below the mount prefix. Strings match exactly. */
   path?: string | RegExp;
+  /**
+   * Match WebSocket handshakes, and only those. Without it an injection never matches one. `cut` then drops
+   * the connection before or after the 101 of CLIProxyAPI reaches the client. `rewrite` is not possible.
+   */
+  upgrade?: boolean;
   /** Number of requests to change. Defaults to all. */
   times?: number;
   /** Wait before anything else happens, including the request to CLIProxyAPI. */
@@ -67,10 +73,19 @@ export interface ProxyRecord extends RequestRecord {
   /** False when the path was outside the mount prefix of the port. */
   mounted: boolean;
   upgrade: boolean;
+  /** What went through an open WebSocket. Null for everything else, also for a handshake that failed. */
+  messages: SocketMessages | null;
   /** What the client got. */
   client: { status: number | null; outcome: "pending" | "complete" | "cut" | "closed" };
   /** What was sent on to CLIProxyAPI and the status it answered. Null when nothing was sent. */
   cpa: { path: string; status: number | null } | null;
+}
+
+export interface SocketMessages {
+  /** Messages of the client, in order. `type` is `response.create` for a request to a model. */
+  sent: ({ at: number; type: string | null } & MessageFacts)[];
+  /** How many events of each type CLIProxyAPI sent. */
+  received: Record<string, number>;
 }
 
 export interface ActiveInjection extends Disposable {
@@ -97,6 +112,7 @@ class Rule implements ActiveInjection {
     readonly remove: () => void,
   ) {
     const { respond, redirect, rewrite, cut } = injection;
+    if (injection.upgrade && rewrite) throw new Error("A handshake has no body to rewrite");
     const exclusive = [respond, redirect, rewrite, cut].filter((action) => action !== undefined).length;
     if (exclusive > 1) throw new Error("An injection takes one of respond, redirect, rewrite and cut");
     if (exclusive === 0 && injection.delay === undefined && !injection.headers) {
@@ -104,8 +120,9 @@ class Rule implements ActiveInjection {
     }
   }
 
-  matches(port: string, method: string, path: string): boolean {
+  matches(port: string, method: string, path: string, upgrade: boolean): boolean {
     const { injection } = this;
+    if (upgrade !== (injection.upgrade ?? false)) return false;
     if (this.fired >= (injection.times ?? Number.POSITIVE_INFINITY)) return false;
     if (injection.port !== undefined && injection.port !== port) return false;
     if (injection.method !== undefined && injection.method !== method) return false;
@@ -117,6 +134,12 @@ class Rule implements ActiveInjection {
     this.remove();
   }
 }
+
+/** Name of a Responses event. */
+const eventType = (event: unknown): string | null => {
+  const { type } = (event ?? {}) as { type?: unknown };
+  return typeof type === "string" ? type : null;
+};
 
 /** Path below the mount prefix, or null when the request is outside it. */
 function belowMount(mount: string, path: string): string | null {
@@ -139,11 +162,22 @@ export async function startProxy(
       port: port.name,
       mounted: belowMount(port.mount, request.url ?? "") !== null,
       upgrade,
+      messages: null,
       client: { status: null, outcome: "pending" },
       cpa: null,
     };
     requests.push(record);
     return record;
+  }
+
+  /** The injection for a request, and how to write down what it does. */
+  function take(record: ProxyRecord, path: string) {
+    const { port, method, upgrade, id } = record;
+    const rule = rules.find((candidate) => candidate.matches(port, method, path, upgrade));
+    if (rule) rule.fired += 1;
+    const log = (action: InjectionRecord["action"], detail: string) =>
+      injections.push({ at: recorder.now(), request: id, port, action, detail });
+    return { injection: rule?.injection ?? {}, log };
   }
 
   async function handle(port: ProxyPort, request: IncomingMessage, response: ServerResponse) {
@@ -165,12 +199,8 @@ export async function startProxy(
     const path = belowMount(port.mount, request.url ?? "");
     if (path === null) return answer(404, {}, "Outside the mount prefix");
 
-    const rule = rules.find((candidate) => candidate.matches(port.name, record.method, path));
-    if (rule) rule.fired += 1;
-    const { delay, headers: extra = {}, respond, redirect, rewrite, cut } = rule?.injection ?? {};
-    const log = (action: InjectionRecord["action"], detail: string) =>
-      injections.push({ at: recorder.now(), request: record.id, port: port.name, action, detail });
-
+    const { injection, log } = take(record, path);
+    const { delay, headers: extra = {}, respond, redirect, rewrite, cut } = injection;
     if (delay !== undefined) {
       log("delay", typeof delay === "number" ? `${delay} ms` : "until released");
       if (!(await waitWhileOpen(delay, response))) return;
@@ -248,20 +278,41 @@ export async function startProxy(
     reply.pipe(response);
   }
 
-  /** WebSocket connections pass through byte by byte. Injections do not apply to them. */
-  function upgrade(port: ProxyPort, request: IncomingMessage, socket: Socket, head: Buffer) {
+  /** The bytes of a WebSocket pass through unchanged, except that no compression is offered. */
+  async function upgrade(port: ProxyPort, request: IncomingMessage, socket: Socket, head: Buffer) {
     const record = open(port, request, true);
     const { client } = record;
     socket.on("error", () => socket.destroy());
     socket.once("close", () => {
       if (client.outcome === "pending") client.outcome = "closed";
     });
-    const path = belowMount(port.mount, request.url ?? "");
-    if (path === null) {
-      client.status = 404;
+    const refuse = (status: number, headers: Record<string, string>, body: unknown = "") => {
+      client.status = status;
       client.outcome = "complete";
-      socket.end("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-      return;
+      const text = typeof body === "string" ? body : JSON.stringify(body);
+      const length = Buffer.byteLength(text);
+      socket.end(rawHead(status, { ...headers, "content-length": length, connection: "close" }) + text);
+    };
+    const path = belowMount(port.mount, request.url ?? "");
+    if (path === null) return refuse(404, {});
+
+    const { injection, log } = take(record, path);
+    const { delay, headers: extra = {}, respond, redirect, cut } = injection;
+    if (delay !== undefined) {
+      log("delay", typeof delay === "number" ? `${delay} ms` : "until released");
+      if (!(await waitWhileOpen(delay, socket))) return;
+    }
+    const added = Object.keys(extra);
+    if (added.length > 0) log("headers", added.join(", "));
+    if (respond) {
+      const { status = 200, body } = respond;
+      log("respond", String(status));
+      return refuse(status, extra, body);
+    }
+    if (redirect) {
+      const { status = 307, to } = redirect;
+      log("redirect", `${status} to ${new URL(to).pathname}`);
+      return refuse(status, { ...extra, location: to });
     }
     const sent = { path: belowMount(port.mount, record.path) ?? "", status: null as number | null };
     record.cpa = sent;
@@ -269,21 +320,72 @@ export async function startProxy(
       const lines = [`${request.method} ${path} HTTP/1.1`];
       for (let index = 0; index < request.rawHeaders.length; index += 2) {
         const name = request.rawHeaders[index] ?? "";
+        if (name.toLowerCase() === EXTENSIONS_HEADER) continue;
         lines.push(`${name}: ${name.toLowerCase() === "host" ? cpa.host : request.rawHeaders[index + 1]}`);
       }
       upstream.write(`${lines.join("\r\n")}\r\n\r\n`);
-      upstream.write(head);
+    });
+    let answer = Buffer.alloc(0);
+    upstream.on("data", function readHead(chunk: Buffer) {
+      answer = Buffer.concat([answer, chunk]);
+      const end = answer.indexOf("\r\n\r\n");
+      if (end < 0) return;
+      upstream.off("data", readHead);
+      const status = Number(/^HTTP\/1\.1 (\d{3})/.exec(answer.toString("latin1"))?.[1]);
+      sent.status = status;
+      if (cut === "before-headers") {
+        client.outcome = "cut";
+        log("cut", cut);
+        socket.destroy();
+        return;
+      }
+      client.status = status;
+      const lines = added.map((name) => `\r\n${name}: ${extra[name]}`).join("");
+      const rest = answer.subarray(end);
+      socket.write(Buffer.concat([answer.subarray(0, end), Buffer.from(lines), rest]));
+      if (cut === "after-headers") {
+        client.outcome = "cut";
+        log("cut", cut);
+        setTimeout(() => socket.destroy(), READ_MS);
+        return;
+      }
+      if (status === 101) observe(record, socket, upstream, [head, rest.subarray(4)]);
+      if (head.length > 0) upstream.write(head);
       socket.pipe(upstream);
       upstream.pipe(socket);
-    });
-    upstream.once("data", (chunk: Buffer) => {
-      const status = Number(/^HTTP\/1\.1 (\d{3})/.exec(chunk.toString("latin1"))?.[1]);
-      sent.status = status;
-      client.status = status;
     });
     upstream.on("error", () => socket.destroy());
     upstream.once("close", () => socket.destroy());
     socket.once("close", () => upstream.destroy());
+  }
+
+  /** Write down the messages of both directions, starting with the bytes that came along with the handshake. */
+  function observe(record: ProxyRecord, client: Socket, server: Socket, [first, second]: [Buffer, Buffer]) {
+    const messages: SocketMessages = { sent: [], received: {} };
+    record.messages = messages;
+    const follow = (socket: Socket, start: Buffer, onMessage: (text: string) => void) => {
+      const reader = new MessageReader(onMessage);
+      const read = (chunk: Buffer) => {
+        try {
+          reader.push(chunk);
+        } catch (error) {
+          // Records with a gap would let a scenario pass that saw nothing.
+          messages.received[`bench-error:${(error as Error).message}`] = 1;
+          client.destroy();
+        }
+      };
+      read(start);
+      socket.on("data", read);
+    };
+    follow(client, first, (text) => {
+      const facts: MessageFacts = { path: record.path, body: null, probe: {} };
+      const type = eventType(recorder.readBody(facts, Buffer.from(text)));
+      messages.sent.push({ at: recorder.now(), type, ...facts });
+    });
+    follow(server, second, (text) => {
+      const type = eventType(JSON.parse(text)) ?? "unknown";
+      messages.received[type] = (messages.received[type] ?? 0) + 1;
+    });
   }
 
   await using started = new AsyncDisposableStack();
@@ -298,7 +400,9 @@ export async function startProxy(
       });
     };
     const server = port.tls ? createTlsServer(port.tls, answer) : createServer(answer);
-    server.on("upgrade", (request, socket, head) => upgrade(port, request, socket as Socket, head));
+    server.on("upgrade", (request, socket, head) => {
+      upgrade(port, request, socket as Socket, head).catch(() => socket.destroy());
+    });
     const listener = started.use(await listen(server, port.port));
     urls.set(port.name, `${port.tls ? "https" : "http"}://127.0.0.1:${listener.port}${port.mount}`);
   }

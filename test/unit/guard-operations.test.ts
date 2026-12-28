@@ -4,8 +4,11 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { setProviderHooks } from "@oh-my-pi/pi-ai/provider-hooks";
 import { streamSimple } from "@oh-my-pi/pi-ai/stream";
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
+import { setRuntimeProviderRule } from "@oh-my-pi/pi-catalog/compat/cascade";
 import { modelRow } from "../../src/catalog/models.ts";
 import { discoverModels } from "../../src/catalog/refresh.ts";
+import { switchRouting } from "../../src/catalog/routing.ts";
+import { registerCommands } from "../../src/commands/index.ts";
 import { beginConnecting, connect } from "../../src/connection/connect.ts";
 import { PLACEHOLDER_BASE_URL, PROVIDER_ID } from "../../src/identity.ts";
 import { createBinding } from "../../src/profile/binding.ts";
@@ -14,7 +17,7 @@ import { chat } from "../../src/protocols/chat.ts";
 import type { Protocol } from "../../src/protocols/protocol.ts";
 import { responses } from "../../src/protocols/responses.ts";
 import { stream } from "../../src/provider/stream.ts";
-import { type Receiver, startReceiver } from "./receiver.ts";
+import { type Arrival, Handshake, type Receiver, startReceiver } from "./receiver.ts";
 import {
   CONFIG,
   fakeStorage,
@@ -26,11 +29,12 @@ import {
   useSession,
 } from "./support.ts";
 
-// Where the key goes in everything the extension sends: the check of a sign-in, a refresh of the model list
-// and a message of every protocol. Messages run through OMP's own dispatch and adapter.
+// Where the key goes in everything the extension sends: the check of a new connection, a refresh of the model list,
+// a change of routing and a message of every protocol. Messages run through OMP's own dispatch and adapter.
 
 const MODEL = "team/coder";
 const CHAT_MODEL = "team/writer";
+const SOCKET_MODEL = "team/socket";
 const EFFORTS = { supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }] };
 const LIST = JSON.stringify({ models: [{ slug: MODEL, visibility: "list", ...EFFORTS }] });
 const OWNERS = JSON.stringify({ data: [{ id: MODEL, owned_by: "openai" }] });
@@ -40,7 +44,7 @@ const CHAT_REPLY = [
 ]
   .map((chunk) => `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", ...chunk })}\n\n`)
   .join("");
-const REPLY = [
+const REPLY_EVENTS = [
   {
     type: "response.completed",
     response: {
@@ -54,12 +58,14 @@ const REPLY = [
       ],
     },
   },
-]
-  .map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
-  .join("");
+];
+const REPLY = REPLY_EVENTS.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(
+  "",
+);
 
 /** What a real service would answer, so that a request in the wrong place succeeds instead of failing. */
-function succeed({ method, url = "" }: IncomingMessage, response: ServerResponse) {
+function succeed({ method, url = "" }: IncomingMessage, response: ServerResponse | Handshake) {
+  if (response instanceof Handshake) return response.accept(() => REPLY_EVENTS);
   const message = method === "POST";
   response.writeHead(200, { "content-type": message ? "text/event-stream" : "application/json" });
   if (message) response.end(url.endsWith("/chat/completions") ? CHAT_REPLY : REPLY);
@@ -82,11 +88,15 @@ afterAll(async () => {
 });
 beforeEach(() => {
   setProviderHooks(PROVIDER_ID, { stream });
+  setRuntimeProviderRule(PROVIDER_ID, { "supports-websockets": true });
   answer = succeed;
   for (const { arrivals } of [service, other]) arrivals.length = 0;
   save(`${service.url}/team`, KEY);
 });
-afterEach(() => setProviderHooks(PROVIDER_ID, undefined));
+afterEach(() => {
+  setProviderHooks(PROVIDER_ID, undefined);
+  setRuntimeProviderRule(PROVIDER_ID, undefined);
+});
 
 /** What a completed sign-in leaves in the profile. */
 function save(baseUrl: string, key: string) {
@@ -98,6 +108,7 @@ function save(baseUrl: string, key: string) {
     rows: {
       [MODEL]: { api: "openai-responses", ...flags },
       [CHAT_MODEL]: { api: "openai-completions", ...flags },
+      [SOCKET_MODEL]: { api: "openai-responses", ...flags, websockets: true },
     },
   });
 }
@@ -107,6 +118,8 @@ interface Operation {
   paths: string[];
   /** Settings that it needs. */
   settings?: object;
+  /** It starts with the handshake of a WebSocket. */
+  upgrade?: true;
   /** Rejects with what the user is told if it fails. */
   run(key?: string): Promise<unknown>;
 }
@@ -121,19 +134,72 @@ const signIn: Operation = {
   },
 };
 
+/** `/cpa <input>` after a sign-in at another path of the same service. */
+const command = (input: () => string, choice?: string): Operation => ({
+  paths: refresh.paths,
+  async run(key = KEY) {
+    const before = `${service.url}/before`;
+    settings(
+      input() === "key"
+        ? { baseUrl: `${service.url}/team`, binding: createBinding(`${service.url}/team`, OTHER_KEY) }
+        : { baseUrl: before, binding: createBinding(before, KEY) },
+    );
+    let handler = async (_input: string, _ctx: object) => {};
+    registerCommands({
+      registerCommand: (_name: string, registered: { handler: typeof handler }) => {
+        handler = registered.handler;
+      },
+    } as never);
+    const told: string[] = [];
+    const ui = {
+      notify: (text: string) => told.push(text),
+      select: async () => choice,
+      input: async () => key,
+    };
+    const saved = { type: "api_key", key: KEY };
+    const { storage } = fakeStorage();
+    Object.assign(storage.keys, { peek: async () => KEY });
+    Object.assign(storage.credentials, { list: () => [{ credential: saved }] });
+    await handler(input(), { hasUI: true, ui, modelRegistry: { authStorage: storage } });
+    throw new Error(told.at(-1));
+  },
+});
+
 const byOwner = (operation: Operation): Operation => ({
   ...operation,
   paths: ["/v1/models", ...operation.paths],
   settings: { routeByModelFamily: true },
 });
 
-const messageTo = (id: string, protocol: Protocol, path: string): Operation => ({
-  paths: [path],
+/** Where OMP keeps the key, and what makes it refresh. */
+const hostWith = (key: string) => ({
+  modelRegistry: {
+    authStorage: { keys: { peek: async () => key } },
+    refreshDiscoverableProviders: () => discoverModels(key),
+    getProviderModels: () => [],
+    getProviderDiscoveryState: () => ({ status: "ok" }),
+  } as never,
+});
+
+const routingOff: Operation = {
+  paths: refresh.paths,
+  settings: { routeByModelFamily: true },
+  run: (key = KEY) => switchRouting(hostWith(key), "default"),
+};
+const routingOn: Operation = {
+  paths: byOwner(refresh).paths,
+  run: (key = KEY) => switchRouting(hostWith(key), "family"),
+};
+
+const messageTo = (id: string, protocol: Protocol, path: string, upgrade?: true): Operation => ({
+  ...{ paths: [path], upgrade },
   async run(key) {
     const row = modelRow(id, EFFORTS, protocol);
     const model = buildModel({ ...row, provider: PROVIDER_ID, baseUrl: PLACEHOLDER_BASE_URL } as never);
     const context = { messages: [{ role: "user" as const, content: "Hello", timestamp: 0 }] };
-    const options = { apiKey: key, reasoning: "high" as never };
+    // What OMP passes for a conversation while its setting for WebSockets is on.
+    const socket = upgrade && { preferWebsockets: true, providerSessionState: new Map(), sessionId: "s" };
+    const options = { apiKey: key, reasoning: "high" as never, ...socket };
     const reply = await streamSimple(model, context, options).result();
     if (reply.stopReason !== "stop") throw new Error(reply.errorMessage);
   },
@@ -143,9 +209,18 @@ const message = messageTo(MODEL, responses, "/v1/responses");
 const MESSAGES = {
   "a message": message,
   "a Chat message": messageTo(CHAT_MODEL, chat, "/v1/chat/completions"),
+  "a message over a WebSocket": messageTo(SOCKET_MODEL, responses, "/v1/responses", true),
 };
 const REFRESHES = { "a refresh": refresh, "a refresh with routing by owner": byOwner(refresh) };
+const SWITCHES = { "turning routing on": routingOn, "turning routing off": routingOff };
 const SIGN_INS = { "a sign-in": signIn, "a sign-in with routing by owner": byOwner(signIn) };
+
+const CHANGES_BY_COMMAND = {
+  "/cpa url with the saved key": command(() => `url ${service.url}/team`, "Keep the current key"),
+  "/cpa url with a new key": command(() => `url ${service.url}/team`, "Enter a new key"),
+  "/cpa url with routing by owner": byOwner(command(() => `url ${service.url}/team`, "Keep the current key")),
+  "/cpa key": command(() => "key"),
+};
 
 const failure = (work: Promise<unknown>): Promise<Error> =>
   work.then(
@@ -155,10 +230,11 @@ const failure = (work: Promise<unknown>): Promise<Error> =>
     (error) => error,
   );
 
-const withKey = (path: string, key = KEY) => ({ path, keys: { authorization: `Bearer ${key}` } });
+const withKey = (path: string): Arrival => ({ path, keys: { authorization: `Bearer ${KEY}` } });
 /** Requests of one operation can arrive in any order. */
 const arrived = ({ arrivals }: Receiver) => arrivals.toSorted((a, b) => (a.path < b.path ? -1 : 1));
-const expected = ({ paths }: Operation) => paths.map((path) => withKey(`/team${path}`));
+const expected = ({ paths, upgrade }: Operation) =>
+  paths.map((path) => ({ ...withKey(`/team${path}`), ...(upgrade && { upgrade }) }));
 const settings = (change: object) => profile.write(CONFIG, { ...profile.json(CONFIG), ...change });
 
 const DESTINATIONS: [string, () => Receiver, string][] = [
@@ -167,7 +243,13 @@ const DESTINATIONS: [string, () => Receiver, string][] = [
   ["another path below the address", () => service, "/team/moved"],
 ];
 
-for (const [name, operation] of Object.entries({ ...SIGN_INS, ...REFRESHES, ...MESSAGES })) {
+for (const [name, operation] of Object.entries({
+  ...SIGN_INS,
+  ...CHANGES_BY_COMMAND,
+  ...REFRESHES,
+  ...SWITCHES,
+  ...MESSAGES,
+})) {
   test.each(DESTINATIONS)(`${name} does not follow a redirect to %s`, async (_name, destination, path) => {
     settings(operation.settings ?? {});
     for (const status of [301, 302, 303, 307, 308]) {
@@ -243,14 +325,18 @@ const REJECTION = JSON.stringify({
   error: { message: 'level "high" not supported, valid levels: low', type: "invalid_request_error" },
 });
 
-/** `meanwhile` runs between the first request of a message and the answer that asks for a second one. */
+/**
+ * `meanwhile` runs between the first request of a message and the answer that asks for a second one. After a
+ * handshake that is the same message without a WebSocket.
+ */
 function rejectOnce(meanwhile: () => void) {
   let rejected = false;
   answer = (request, response) => {
     if (rejected) return succeed(request, response);
     rejected = true;
     meanwhile();
-    response.writeHead(400, { "content-type": "application/json" }).end(REJECTION);
+    if (response instanceof Handshake) response.writeHead(405).end();
+    else response.writeHead(400, { "content-type": "application/json" }).end(REJECTION);
   };
 }
 
@@ -273,11 +359,42 @@ const CHANGES: [string, () => void, string][] = [
   ["by damaging the settings", () => profile.write(CONFIG, "{"), "damaged"],
 ];
 
+for (const [name, operation] of Object.entries(SWITCHES)) {
+  test.each(UNUSABLE)(`with %s, ${name} sends nothing`, async (_name, prepare, key = KEY) => {
+    settings(operation.settings ?? {});
+    // Damaged settings are an error. Otherwise only the setting is saved, for the next sign-in.
+    prepare();
+    const told = await operation.run(key).then(String, (error) => error.message);
+    expect(told).toMatch(/^false$|settings file is damaged/);
+    expect([...service.arrivals, ...other.arrivals]).toEqual([]);
+    for (const secret of [KEY, OTHER_KEY]) expect(told).not.toContain(secret);
+  });
+
+  test.each(CHANGES)(`a connection changed %s during ${name} stays as it is`, async (_name, change) => {
+    settings(operation.settings ?? {});
+    let changed: string | undefined;
+    answer = (request, response) => {
+      if (changed === undefined) {
+        change();
+        changed = profile.read(CONFIG) ?? "";
+      }
+      succeed(request, response);
+    };
+    await failure(operation.run(KEY));
+    expect(profile.read(CONFIG) ?? "").toBe(changed ?? "never asked");
+    expect(arrived(service)).toEqual(expected(operation));
+    expect(other.arrivals).toEqual([]);
+  });
+}
+
 for (const [name, operation] of Object.entries(MESSAGES)) {
   test(`control: ${name} whose first request is rejected sends a second one`, async () => {
     rejectOnce(() => {});
     await operation.run(KEY);
-    expect(service.arrivals).toEqual([...expected(operation), ...expected(operation)]);
+    expect(service.arrivals).toEqual([
+      ...expected(operation),
+      ...expected({ ...operation, upgrade: undefined }),
+    ]);
   });
 
   test.each(CHANGES)(

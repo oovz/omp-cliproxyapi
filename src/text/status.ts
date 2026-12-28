@@ -1,3 +1,6 @@
+import { WEBSOCKET_SETTING } from "./host.ts";
+
+const count = (models: number) => (models === 1 ? "1 model" : `${models} models`);
 const localTime = (time: Date) => time.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
 export const statusText = {
@@ -7,13 +10,15 @@ export const statusText = {
   modelList: {
     label: "Model list",
     list: (models: number, fetchedAt: Date, isForOtherRouting: boolean) =>
-      `${models === 1 ? "1 model" : `${models} models`}, fetched ${localTime(fetchedAt)}${
+      `${count(models)}, fetched ${localTime(fetchedAt)}${
         isForOtherRouting ? ". It was made for the other routing setting. Run /cpa refresh" : ""
       }`,
     none: "none. Run /cpa refresh",
     notConnected: "not available without a connection",
     lastRefresh: "Last refresh",
     failed: (reason: string) => `failed. ${reason}`,
+    using: (protocol: string) => `Using ${protocol}`,
+    count,
   },
   routing: {
     label: "Routing by model owner",
@@ -51,6 +56,18 @@ export const statusText = {
     differs: (announced: string) => `. CLIProxyAPI announces ${announced}`,
   },
 
+  transport: {
+    label: "Transport",
+    websocket:
+      "WebSocket is allowed. If OMP cannot open one, it can go back to SSE, which is not visible here",
+    sse: (reasons: string[]) => `SSE, because ${reasons.join(", and ")}`,
+    notAnnounced: "CLIProxyAPI does not announce WebSockets for this model",
+    modelOff: '"modelOverrides" in the OMP model settings turns WebSockets off for this model',
+    settingOff: `${WEBSOCKET_SETTING} is off in OMP. To turn it on, open /settings and choose Providers. It also affects other providers`,
+    noSetting: "SSE or WebSocket, because the OMP setting could not be read",
+    noRow: "unknown, because the saved model list does not contain this model",
+    otherProtocol: "SSE, because only the OpenAI Responses protocol can use WebSockets",
+  },
   instructions: {
     label: "Developer instructions",
     developer: "on, system instructions are sent as developer messages",

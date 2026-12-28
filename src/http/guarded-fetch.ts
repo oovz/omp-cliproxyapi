@@ -32,11 +32,16 @@ export function guardedFetch(fetch: FetchImpl, permit: Permit): FetchImpl {
  */
 export function sameConnection(started: Connection): Permit {
   return (target, key) => {
-    if (requireConnection(key).digest !== started.digest) {
-      throw new Refusal(connectionText.changedDuringRequest);
-    }
+    requireUnchanged(started, key);
     requireBelow(started.root, target);
   };
+}
+
+/** Throws if `key` or the address is no longer what it was at the start of the operation. */
+export function requireUnchanged(started: Connection, key: string | undefined): void {
+  if (requireConnection(key).digest !== started.digest) {
+    throw new Refusal(connectionText.changedDuringRequest);
+  }
 }
 
 /** For checking an address and key that are not saved yet. */

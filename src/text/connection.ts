@@ -6,7 +6,14 @@ export const connectionText = {
   keyPrompt: (address: string) => `API key for ${address}`,
   visibleKeyPrompt: (address: string) =>
     `API key for ${address} (visible as you type; use /login inside OMP to hide it)`,
+  /** The address has a line of its own, because OMP leaves out Markdown characters in the first one. */
+  keyChoice: (address: string) => `Which API key should be sent to this address?\n${address}`,
+  newKey: "Enter a new key",
+  keepKey: "Keep the current key",
   checking: (address: string) => `Checking ${address}...`,
+
+  cancelled: "Cancelled. Nothing was changed.",
+  sameAddress: "This address is already set. Nothing was changed.",
 
   // Rejected input
   addressForm: "Enter a full address that starts with http:// or https://, such as http://127.0.0.1:8317.",

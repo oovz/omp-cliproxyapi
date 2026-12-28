@@ -412,7 +412,7 @@ async function status(bench: Bench, rpc: RpcSession): Promise<string> {
   const [text = ""] = await command(rpc, "/cpa status");
   const [overview] = await command(rpc, "/cpa");
   expect(overview).toStartWith(`${text}\n\nCommands:\n`);
-  for (const name of ["status", "refresh", "url"]) expect(overview).toContain(`/cpa ${name}`);
+  for (const name of ["status", "refresh", "url", "key"]) expect(overview).toContain(`/cpa ${name}`);
   expect(bench.proxy.requests).toHaveLength(before);
   for (const key of Object.values(bench.keys)) expect(overview).not.toContain(key);
   return text;

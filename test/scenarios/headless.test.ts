@@ -8,8 +8,11 @@ const COMMANDS = [
     "/cpa",
     "/cpa status",
     "/cpa refresh",
+    "/cpa routing",
+    "/cpa routing on",
     "/cpa url",
     "/cpa url http://127.0.0.1:1",
+    "/cpa key",
     "/cpa something else",
   ],
 ];
