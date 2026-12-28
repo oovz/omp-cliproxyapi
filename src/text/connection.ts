@@ -6,7 +6,7 @@ export const connectionText = {
   keyPrompt: (address: string) => `API key for ${address}`,
   visibleKeyPrompt: (address: string) =>
     `API key for ${address} (visible as you type; use /login inside OMP to hide it)`,
-  /** OMP leaves out Markdown characters in the first line, so the address has a line of its own. */
+  /** The address has a line of its own, because OMP leaves out Markdown characters in the first one. */
   keyChoice: (address: string) => `Which API key should be sent to this address?\n${address}`,
   newKey: "Enter a new key",
   keepKey: "Keep the current key",
