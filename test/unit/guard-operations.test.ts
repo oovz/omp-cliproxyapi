@@ -7,6 +7,7 @@ import { buildModel } from "@oh-my-pi/pi-catalog/build";
 import { modelRow } from "../../src/catalog/models.ts";
 import { discoverModels } from "../../src/catalog/refresh.ts";
 import { switchRouting } from "../../src/catalog/routing.ts";
+import { registerCommands } from "../../src/commands/index.ts";
 import { beginConnecting, connect } from "../../src/connection/connect.ts";
 import { PLACEHOLDER_BASE_URL, PROVIDER_ID } from "../../src/identity.ts";
 import { createBinding } from "../../src/profile/binding.ts";
@@ -27,8 +28,8 @@ import {
   useSession,
 } from "./support.ts";
 
-// Where the key goes in everything the extension sends: the check of a sign-in, a refresh of the model list, a
-// change of routing and a message of every protocol. Messages run through OMP's own dispatch and adapter.
+// Where the key goes in everything the extension sends: the check of a new connection, a refresh of the model list,
+// a change of routing and a message of every protocol. Messages run through OMP's own dispatch and adapter.
 
 const MODEL = "team/coder";
 const CHAT_MODEL = "team/writer";
@@ -122,6 +123,37 @@ const signIn: Operation = {
   },
 };
 
+/** `/cpa <input>` after a sign-in at another path of the same service. */
+const command = (input: () => string, choice?: string): Operation => ({
+  paths: refresh.paths,
+  async run(key = KEY) {
+    const before = `${service.url}/before`;
+    settings(
+      input() === "key"
+        ? { baseUrl: `${service.url}/team`, binding: createBinding(`${service.url}/team`, OTHER_KEY) }
+        : { baseUrl: before, binding: createBinding(before, KEY) },
+    );
+    let handler = async (_input: string, _ctx: object) => {};
+    registerCommands({
+      registerCommand: (_name: string, registered: { handler: typeof handler }) => {
+        handler = registered.handler;
+      },
+    } as never);
+    const told: string[] = [];
+    const ui = {
+      notify: (text: string) => told.push(text),
+      select: async () => choice,
+      input: async () => key,
+    };
+    const saved = { type: "api_key", key: KEY };
+    const { storage } = fakeStorage();
+    Object.assign(storage.keys, { peek: async () => KEY });
+    Object.assign(storage.credentials, { list: () => [{ credential: saved }] });
+    await handler(input(), { hasUI: true, ui, modelRegistry: { authStorage: storage } });
+    throw new Error(told.at(-1));
+  },
+});
+
 const byOwner = (operation: Operation): Operation => ({
   ...operation,
   paths: ["/v1/models", ...operation.paths],
@@ -169,6 +201,13 @@ const REFRESHES = { "a refresh": refresh, "a refresh with routing by owner": byO
 const SWITCHES = { "turning routing on": routingOn, "turning routing off": routingOff };
 const SIGN_INS = { "a sign-in": signIn, "a sign-in with routing by owner": byOwner(signIn) };
 
+const CHANGES_BY_COMMAND = {
+  "/cpa url with the saved key": command(() => `url ${service.url}/team`, "Keep the current key"),
+  "/cpa url with a new key": command(() => `url ${service.url}/team`, "Enter a new key"),
+  "/cpa url with routing by owner": byOwner(command(() => `url ${service.url}/team`, "Keep the current key")),
+  "/cpa key": command(() => "key"),
+};
+
 const failure = (work: Promise<unknown>): Promise<Error> =>
   work.then(
     () => {
@@ -189,7 +228,13 @@ const DESTINATIONS: [string, () => Receiver, string][] = [
   ["another path below the address", () => service, "/team/moved"],
 ];
 
-for (const [name, operation] of Object.entries({ ...SIGN_INS, ...REFRESHES, ...SWITCHES, ...MESSAGES })) {
+for (const [name, operation] of Object.entries({
+  ...SIGN_INS,
+  ...CHANGES_BY_COMMAND,
+  ...REFRESHES,
+  ...SWITCHES,
+  ...MESSAGES,
+})) {
   test.each(DESTINATIONS)(`${name} does not follow a redirect to %s`, async (_name, destination, path) => {
     settings(operation.settings ?? {});
     for (const status of [301, 302, 303, 307, 308]) {

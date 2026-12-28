@@ -1,4 +1,4 @@
-import { prepareRefresh, type RefreshReport } from "../catalog/refresh.ts";
+import { prepareRefresh, type RefreshReport, type RefreshResult } from "../catalog/refresh.ts";
 import { type Catalogs, fetchCatalogs, isKeyRejection, isNotFound } from "../catalog/request.ts";
 import { candidateOnly } from "../http/guarded-fetch.ts";
 import { PROVIDER_ID } from "../identity.ts";
@@ -18,6 +18,8 @@ export interface Proposal {
   candidates: string[];
   /** Result of `parseKey`. */
   key: string;
+  /** The key is the result of `savedKey`. Only the settings are written then. */
+  keepsKey?: boolean;
   /** Where OMP keeps the key. */
   storage: AuthStorage;
   signal?: AbortSignal;
@@ -42,6 +44,12 @@ export async function connect(proposal: Proposal): Promise<{ connection: Connect
   return { connection: await save(proposal, root, catalogs), catalogs };
 }
 
+/** What to tell the user once a connection is saved and the refresh after it has ended. */
+export function describeConnected(root: string, result: RefreshResult): string {
+  if ("models" in result) return connectionText.connected(root, result.models);
+  return connectionText.connectedWithoutModels(root, explain(result.error));
+}
+
 async function verify({ from, candidates, key, signal }: Proposal) {
   const mode = routingMode(from);
   const errors: unknown[] = [];
@@ -59,7 +67,7 @@ async function verify({ from, candidates, key, signal }: Proposal) {
 }
 
 function save(
-  { from, key, storage, signal, report }: Proposal,
+  { from, key, keepsKey, storage, signal, report }: Proposal,
   root: string,
   catalogs: Catalogs,
 ): Promise<Connection> {
@@ -77,7 +85,7 @@ function save(
       restore = await updateConfig({ baseUrl: root, binding });
       signal?.throwIfAborted();
       // Replaces every saved login of the provider. OMP alone would add a row and later pick one of them.
-      await storage.credentials.set(PROVIDER_ID, { type: "api_key", key, source: "login" });
+      if (!keepsKey) await storage.credentials.set(PROVIDER_ID, { type: "api_key", key, source: "login" });
     } catch (error) {
       withdraw?.();
       // OMP can still have the same key as before, which would fit settings that could not be taken back.

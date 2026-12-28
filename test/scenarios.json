@@ -38,14 +38,12 @@
   {
     "id": "C4",
     "title": "Changing the key: wrong key, cancel, correct key",
-    "platforms": "all",
-    "pending": true
+    "platforms": "all"
   },
   {
     "id": "C5",
     "title": "Changing the address with the saved key or a new one",
-    "platforms": "all",
-    "pending": true
+    "platforms": "all"
   },
   {
     "id": "C6",

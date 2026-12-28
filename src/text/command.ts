@@ -13,5 +13,6 @@ export const commandText = {
     usage: "/cpa routing [on|off]",
     summary: "Show or change whether the owner of a model decides its protocol",
   },
-  url: { usage: "/cpa url", summary: "Show the address and whether it is connected" },
+  url: { usage: "/cpa url [address]", summary: "Show the address, or change it" },
+  key: { usage: "/cpa key", summary: "Change the API key" },
 };
