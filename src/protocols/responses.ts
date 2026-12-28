@@ -1,8 +1,7 @@
 import type { OpenAIResponsesOptions } from "@oh-my-pi/pi-ai/providers/openai-responses";
 import { streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/register-builtins";
 import type { Model } from "@oh-my-pi/pi-ai/types";
-import type { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { resolveWireModelId } from "@oh-my-pi/pi-catalog/model-thinking";
+import { realModelId } from "./merged-models.ts";
 import type { Protocol } from "./protocol.ts";
 
 export const responses: Protocol = {
@@ -19,7 +18,7 @@ export const responses: Protocol = {
     basePath: "/v1",
     modelId(model, options: OpenAIResponsesOptions) {
       const off = options.disableReasoning || options.forceReasoningOff;
-      return resolveWireModelId(model, off ? undefined : (options.reasoning as Effort | undefined));
+      return realModelId(model, off ? undefined : options.reasoning);
     },
     stream({ model, context, options, modelId, row }) {
       return streamOpenAIResponses(

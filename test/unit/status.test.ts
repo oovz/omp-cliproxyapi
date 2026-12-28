@@ -7,6 +7,7 @@ import { grammarToolsStatus } from "../../src/status/grammar-tools.ts";
 import { describeHost } from "../../src/status/host.ts";
 import { instructionsStatus } from "../../src/status/instructions.ts";
 import { protocolStatus } from "../../src/status/protocol.ts";
+import { realModelStatus } from "../../src/status/real-model.ts";
 import { routingStatus } from "../../src/status/routing.ts";
 import { CONFIG, KEY, OTHER_KEY, SNAPSHOT, useEmptyProfile } from "./support.ts";
 
@@ -30,6 +31,7 @@ test.each([
   expect(await cacheStatus(ctx)).toEqual([`Prompt cache: ${reason}`]);
   expect(await protocolStatus(ctx)).toEqual([`Protocol of the current model: ${reason}`]);
   expect(await grammarToolsStatus(ctx)).toEqual([`Native grammar tools: ${reason}`]);
+  expect(await realModelStatus(ctx)).toEqual([]);
 });
 
 test.each([
@@ -115,19 +117,48 @@ test("routing by owner is shown as saved, and as unknown while the settings are 
   expect(await state("{")).toStartWith("Routing by model owner: unknown");
 });
 
-const PAIR = { thinking: { effortRouting: { off: "pair", low: "pair-thinking" } } };
+const PAIR = { id: "pair", thinking: { effortRouting: { off: "pair", low: "pair-thinking" } } };
+
+test.each([
+  ["off", "pair", OFF, "OpenAI Responses, the default"],
+  [undefined, "pair", OFF, "OpenAI Responses, the default"],
+  ["low", "pair-thinking", ON, "OpenAI Responses, the default"],
+])("for a merged pair at the level %p, the status is about %s", async (level, id, tools, protocol) => {
+  const binding = createBinding("http://127.0.0.1:1", KEY);
+  profile.write(CONFIG, { baseUrl: "http://127.0.0.1:1", binding });
+  const save = (rows: object) =>
+    profile.write(SNAPSHOT, { digest: binding.digest, mode: "default", fetchedAt: "2026-01-01", rows });
+  const plain = { ...NATIVE, grammarTools: false };
+  save({ pair: plain, "pair-thinking": NATIVE });
+  const pair = own({}, PAIR);
+  const [line = "", ...more] = await realModelStatus(pair, level);
+  expect(line).toStartWith(`Model asked at the current thinking level: ${id}. `);
+  expect(more).toEqual([]);
+  expect(await grammarToolsStatus(pair, level)).toEqual([`Native grammar tools: ${tools}`]);
+  expect(await protocolStatus(pair, level)).toEqual([`Protocol of the current model: ${protocol}`]);
+
+  // The other half of the pair does not help, because a request would be refused.
+  save({ [id === "pair" ? "pair-thinking" : "pair"]: NATIVE });
+  expect((await protocolStatus(pair, level))[0]).toStartWith("Protocol of the current model: none, ");
+  expect(await grammarToolsStatus(pair, level)).toEqual([`Native grammar tools: ${UNKNOWN}`]);
+});
+
+test("a model that stands only for itself has no line about its real ID", async () => {
+  const levels = { efforts: ["low", "high"] };
+  for (const thinking of [undefined, levels])
+    expect(await realModelStatus(own({}, { id: "native", thinking }), "low")).toEqual([]);
+});
 
 test.each<[string, string, object?]>([
   ["OpenAI Responses, the default", "native"],
   ["OpenAI Chat Completions, because of the model owner (moonshot)", "chat", { api: "openai-completions" }],
-  ["OpenAI Responses, the default", "shown", PAIR],
   ["none, because the model list no longer contains the model", "removed"],
   ["none, because the model list no longer contains the model", "constructor"],
   ["unclear, because the model list names another protocol", "chat"],
 ])("protocol of the current model: %s (%s, %j)", async (state, id, changes) => {
   const binding = createBinding("http://127.0.0.1:1", KEY);
   profile.write(CONFIG, { baseUrl: "http://127.0.0.1:1", binding });
-  const rows = { native: NATIVE, chat: { ...NATIVE, api: "openai-completions" }, "pair-thinking": NATIVE };
+  const rows = { native: NATIVE, chat: { ...NATIVE, api: "openai-completions" } };
   profile.write(SNAPSHOT, { digest: binding.digest, mode: "family", fetchedAt: "2026-01-01", rows });
   const [line] = await protocolStatus(own({}, { id, ...changes }));
   expect(line).toStartWith(`Protocol of the current model: ${state}`);
