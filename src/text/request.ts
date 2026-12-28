@@ -1,3 +1,6 @@
+/** As OMP names it under "Providers" in its settings. */
+export const WEBSOCKET_SETTING = '"OpenAI Responses WebSockets"';
+
 // OMP decides from the wording of an error whether to repeat a request. So these name neither the model nor
 // an address, which can look like a status code, and avoid words like "timeout" or "unauthorized".
 export const requestText = {
@@ -18,6 +21,12 @@ export const requestText = {
   noImages:
     "omp-cliproxyapi does not support image generation, so nothing was sent. Choose an image model of another provider in OMP.",
 
-  /** A notice only. OMP shows the answer of CLIProxyAPI as the error. */
+  // Notices only. OMP shows the answer of CLIProxyAPI as the error.
   keyRejected: "CLIProxyAPI rejected the API key. Run /cpa key to enter another one.",
+  // The answer to a handshake has no text, so it can also come from a proxy in front of CLIProxyAPI.
+  handshakeKeyRejected:
+    "The API key was rejected when OMP opened a WebSocket to CLIProxyAPI, so the message was not sent. Run /cpa key to enter another one.",
+  handshakeDenied: `Access was refused when OMP opened a WebSocket to CLIProxyAPI (HTTP 403), so the message was not sent. Check the permissions of the key and any proxy in front of CLIProxyAPI. To use SSE for the next messages, turn off ${WEBSOCKET_SETTING} in the OMP settings. That also affects other providers.`,
+  handshakeRedirected:
+    "The CLIProxyAPI address redirects WebSockets to another address, so the message was not sent. Redirects are not followed, to protect the key. Run /cpa url to enter the final address.",
 };

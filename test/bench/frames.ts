@@ -42,7 +42,8 @@ export class MessageReader {
     if (opcode >= FIRST_CONTROL) return true;
     if (opcode !== TEXT && opcode !== CONTINUATION) throw new Error("The bench only expects text messages");
     const payload = Buffer.from(bytes.subarray(offset, offset + length));
-    if (mask) payload.forEach((byte, index) => payload.writeUInt8(byte ^ mask.readUInt8(index % 4), index));
+    if (mask)
+      for (const [index, byte] of payload.entries()) payload[index] = byte ^ mask.readUInt8(index % 4);
     this.#parts.push(payload);
     if (first & 0x80) this.onMessage(Buffer.concat(this.#parts.splice(0)).toString("utf8"));
     return true;

@@ -20,7 +20,8 @@ export const responses: Protocol = {
       const off = options.disableReasoning || options.forceReasoningOff;
       return realModelId(model, off ? undefined : options.reasoning);
     },
-    stream({ model, context, options, modelId, row }) {
+    stream({ model, context, options: given, modelId, row }) {
+      const options: OpenAIResponsesOptions = given;
       return streamOpenAIResponses(
         {
           ...(model as Model<"openai-responses">),
@@ -33,8 +34,11 @@ export const responses: Protocol = {
         context,
         {
           ...options,
-          // Must be an explicit no: the adapter otherwise follows a preference in the user's model settings.
-          preferWebsockets: false,
+          // OMP asks for a WebSocket only if its own setting is on. A no has to be explicit: the adapter
+          // otherwise follows a preference in the user's model settings, and it opens a WebSocket for a single
+          // message if there is no session state, as in subagents that run in a worker thread.
+          preferWebsockets:
+            options.preferWebsockets === true && row.websockets && options.providerSessionState !== undefined,
         },
       );
     },

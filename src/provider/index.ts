@@ -14,6 +14,8 @@ export function registerProvider(pi: ExtensionAPI): void {
     api: "openai-responses",
     oauth: { name: PROVIDER_NAME, login },
     fetchDynamicModels: discoverModels,
+    // Lets OMP's adapter use one at all. Whether a message does is decided in `protocols/responses.ts`.
+    rules: { "supports-websockets": true },
     stream,
     webSearch,
     generateImage,
