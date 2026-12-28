@@ -1,3 +1,18 @@
+// OMP decides from the wording of an error whether to repeat a request. So these name neither the model nor
+// an address, which can look like a status code, and avoid words like "timeout" or "unauthorized".
 export const requestText = {
-  sendingUnavailable: "This version of omp-cliproxyapi lists models but cannot send messages yet.",
+  noModelList:
+    "There is no CLIProxyAPI model list for the current connection, so nothing was sent. Run /cpa refresh, then try again.",
+  modelNotListed:
+    "The current CLIProxyAPI model list does not contain this model, so nothing was sent. Run /cpa refresh, or choose another model with /model.",
+  otherProtocol:
+    'The current CLIProxyAPI model list gives this model another protocol, so nothing was sent. Run /cpa refresh, then choose the model again with /model. If "modelOverrides" in the OMP model settings contains "api", remove it.',
+
+  noWebSearch:
+    "This version of omp-cliproxyapi cannot search the web through CLIProxyAPI, so nothing was sent to it. Choose another search service in the OMP settings.",
+  noImages:
+    "omp-cliproxyapi does not support image generation, so nothing was sent. Choose an image model of another provider in OMP.",
+
+  /** A notice only. OMP shows the answer of CLIProxyAPI as the error. */
+  keyRejected: "CLIProxyAPI rejected the API key. Run /cpa key to enter another one.",
 };

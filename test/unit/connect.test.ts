@@ -225,7 +225,7 @@ test("a late answer is an error if this process has published nothing newer", as
 test("OMP does not repeat a request because of the wording of a refusal", () => {
   const { notConnected, unconfirmed, runtimeKey, changedDuringRequest, otherAddress } = connectionText;
   const refusals = [notConnected, unconfirmed, runtimeKey, changedDuringRequest, otherAddress];
-  for (const text of [...refusals, requestText.sendingUnavailable]) {
+  for (const text of [...refusals, ...Object.values(requestText)]) {
     expect([text, retriable(classifyError(new Error(text)))]).toEqual([text, false]);
   }
   // The same check does recognize a text that OMP repeats.

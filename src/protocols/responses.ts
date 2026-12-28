@@ -1,3 +1,8 @@
+import type { OpenAIResponsesOptions } from "@oh-my-pi/pi-ai/providers/openai-responses";
+import { streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/register-builtins";
+import type { Model } from "@oh-my-pi/pi-ai/types";
+import type { Effort } from "@oh-my-pi/pi-catalog/effort";
+import { resolveWireModelId } from "@oh-my-pi/pi-catalog/model-thinking";
 import type { Protocol } from "./protocol.ts";
 
 export const responses: Protocol = {
@@ -8,4 +13,26 @@ export const responses: Protocol = {
   compat: (model) => ({
     supportsConfigurationUpdate: model.supports_reasoning_effort_updates === true,
   }),
+  sending: {
+    basePath: "/v1",
+    modelId(model, options: OpenAIResponsesOptions) {
+      const off = options.disableReasoning || options.forceReasoningOff;
+      return resolveWireModelId(model, off ? undefined : (options.reasoning as Effort | undefined));
+    },
+    stream({ model, context, options, modelId }) {
+      return streamOpenAIResponses(
+        {
+          ...(model as Model<"openai-responses">),
+          // The adapter does not choose between merged models itself.
+          requestModelId: modelId,
+        },
+        context,
+        {
+          ...options,
+          // Must be an explicit no: the adapter otherwise follows a preference in the user's model settings.
+          preferWebsockets: false,
+        },
+      );
+    },
+  },
 };

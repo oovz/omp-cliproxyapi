@@ -1,5 +1,14 @@
+import type {
+  Api,
+  AssistantMessageEventStream,
+  Context,
+  FetchImpl,
+  Model,
+  StreamOptions,
+} from "@oh-my-pi/pi-ai/types";
 import type { ProviderModelConfig } from "@oh-my-pi/pi-coding-agent";
 import type { CatalogModel } from "../catalog/request.ts";
+import type { SnapshotRow } from "../catalog/snapshot.ts";
 
 export type Level = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
@@ -18,4 +27,31 @@ export interface Protocol {
   requiresMaxTokens: boolean;
   /** Protocol details for OMP. `reasoning` tells whether the model has any usable level. */
   compat(model: CatalogModel, reasoning: boolean): ProviderModelConfig["compat"];
+  /** How requests are sent. Requests of a protocol without it are refused. */
+  sending?: Sending;
+}
+
+export interface Sending {
+  /** Path below the service root that OMP's adapter expects at the end of its base address. */
+  basePath: "/v1" | "/v1beta";
+  /**
+   * The model ID that `stream` will send. It can differ from `model.id`, because OMP merges some pairs of
+   * models into one and picks the real one by reasoning level.
+   */
+  modelId(model: Model<Api>, options: StreamOptions): string;
+  /** Hand the request to OMP's own adapter, with whatever this protocol needs in addition. */
+  stream(request: Outgoing): AssistantMessageEventStream;
+}
+
+/** A request that passed every check. */
+export interface Outgoing {
+  /** A copy with the real address. The objects inside it still belong to OMP: replace them, never change them. */
+  model: Model<Api>;
+  context: Context;
+  /** Also a copy. Its `fetch` checks every physical request. */
+  options: StreamOptions & { fetch: FetchImpl };
+  /** Result of `modelId`. */
+  modelId: string;
+  /** What the last refresh said about that model. */
+  row: SnapshotRow;
 }

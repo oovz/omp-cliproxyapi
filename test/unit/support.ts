@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "no
 import { join } from "node:path";
 import { getAgentDir } from "@oh-my-pi/pi-coding-agent";
 import type { AuthStorage } from "../../src/connection/current.ts";
+import { trackSession } from "../../src/sessions.ts";
 
 /** Start every test of a file with an empty OMP profile. */
 export function useEmptyProfile() {
@@ -69,3 +70,24 @@ export function serve(reply: (path: string, request: Request) => Reply) {
 
 export const catalog = (...ids: string[]) =>
   Response.json({ models: ids.map((slug) => ({ slug, display_name: slug, visibility: "list" })) });
+
+/** A main session with an interface, for every test of a file. Collects what the user would be told. */
+export function useSession() {
+  const notices: string[] = [];
+  let shutdown = () => {};
+  beforeEach(() => {
+    notices.length = 0;
+    const handlers: Record<string, (event: object, ctx: object) => void> = {};
+    trackSession({ on: (name: string, handler: () => void) => (handlers[name] = handler) } as never);
+    const ctx = {
+      agent: { kind: "main" },
+      hasUI: true,
+      ui: { notify: (message: string) => notices.push(message) },
+      modelRegistry: { authStorage: fakeStorage().storage },
+    };
+    handlers.session_start?.({}, ctx);
+    shutdown = () => handlers.session_shutdown?.({}, ctx);
+  });
+  afterEach(() => shutdown());
+  return { notices };
+}
