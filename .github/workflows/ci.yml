@@ -4,17 +4,52 @@ on:
   push:
     branches: ["**"]
   pull_request:
+  # Started by hand without inputs, it also makes a package of this commit and names its digest in the summary.
+  # With inputs, the tests of this commit run with the package of another run, and nothing is packed again.
   workflow_dispatch:
+    inputs:
+      package_run:
+        description: ID of the run that made the package to test
+        type: string
+      package_sha512:
+        description: SHA-512 digest of that package, in hexadecimal
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.package_run }}
   # Every commit on main keeps its own result.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  package:
+    name: Package
+    if: github.event_name == 'workflow_dispatch' && !inputs.package_run && !inputs.package_sha512
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26
+
+      - run: mkdir "$RUNNER_TEMP/package" && npm pack --pack-destination "$RUNNER_TEMP/package"
+
+      - name: Name the digest
+        run: shasum -a 512 *.tgz | tee -a "$GITHUB_STEP_SUMMARY"
+        working-directory: ${{ runner.temp }}/package
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: package
+          path: ${{ runner.temp }}/package/*.tgz
+          if-no-files-found: error
+
   test:
     name: ${{ matrix.name }}
     strategy:
@@ -27,6 +62,10 @@ jobs:
             runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    permissions:
+      contents: read
+      # To download the package of another run.
+      actions: read
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -51,13 +90,26 @@ jobs:
             ${{ runner.temp }}/releases/cliproxyapi/*.tar.gz
           key: releases-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('test/drivers/omp-release.ts', 'test/bench/cpa.ts') }}
 
-      # Which scenarios run is decided by test/scenarios.json. Every key in them is invented by the test.
-      - name: Run the scenarios of all platforms
-        run: npm run scenario -- --ci --report "$RUNNER_TEMP/report.json"
+      - name: Download the package to test
+        if: inputs.package_run || inputs.package_sha512
+        run: gh run download "$PACKAGE_RUN" --repo "$GITHUB_REPOSITORY" --name package --dir "$RUNNER_TEMP/package"
         env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_RUN: ${{ inputs.package_run }}
+
+      # Which scenarios run is decided by test/scenarios.json. Every key in them is invented by the test.
+      - name: Run the scenarios that this platform needs
+        run: |
+          if [ -n "$PACKAGE_RUN$PACKAGE_SHA512" ]; then
+            set -- --package "$RUNNER_TEMP"/package/*.tgz --sha512 "$PACKAGE_SHA512"
+          fi
+          npm run scenario -- --all "$@" --report "$RUNNER_TEMP/report.json"
+        env:
+          PACKAGE_RUN: ${{ inputs.package_run }}
+          PACKAGE_SHA512: ${{ inputs.package_sha512 }}
           OMP_CLIPROXYAPI_TEST_CACHE: ${{ runner.temp }}/releases
 
-      # Only versions, scenario IDs and their outcomes. No requests, keys or screens.
+      # Only versions, the digest of a package, scenario IDs and their outcomes. No requests, keys or screens.
       - name: Upload the report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7.0.2

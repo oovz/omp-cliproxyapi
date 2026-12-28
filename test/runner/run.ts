@@ -8,10 +8,10 @@ import { type JournalEntry, judge, type Outcome, runEnvironment, SCENARIO_LIST }
 
 export interface RunOptions {
   ids: string[];
-  /** Scenarios that are left out because they have no test yet. Only named in the report. */
-  pending?: string[];
   /** Install this `npm pack` file instead of linking the checkout. */
   package?: string;
+  /** Digest that the package must have. Otherwise nothing runs. */
+  sha512?: string;
   /** Number of test files to run at the same time. */
   jobs?: number;
   /** Replaced only by the runner's own tests. */
@@ -27,18 +27,18 @@ export interface Report {
   cliproxyapi: string;
   extension: { kind: "checkout" } | { kind: "package"; sha512: string };
   scenarios: Record<string, Outcome>;
-  /** Not run, because no test exists yet. */
-  pending: string[];
 }
 
 /** Run the given scenarios in a separate `bun test` process and judge the result independently of its exit code. */
 export async function runScenarios(options: RunOptions): Promise<Report> {
-  const { ids, pending = [], jobs = 1, list = SCENARIO_LIST } = options;
+  const { ids, jobs = 1, list = SCENARIO_LIST } = options;
   const { directory = join(REPOSITORY, "test/scenarios") } = options;
   const file = options.package ? resolve(options.package) : undefined;
   const digest = file
     ? new Bun.CryptoHasher("sha512").update(await Bun.file(file).bytes()).digest("hex")
     : undefined;
+  if (options.sha512 !== undefined && options.sha512.toLowerCase() !== digest)
+    throw new Error(`The package has another SHA-512 digest than expected: ${digest}`);
 
   const scratch = await mkdtemp(join(tmpdir(), "omp-cpa-run-"));
   try {
@@ -71,7 +71,6 @@ export async function runScenarios(options: RunOptions): Promise<Report> {
       cliproxyapi: CPA_VERSION,
       extension: digest ? { kind: "package", sha512: digest } : { kind: "checkout" },
       scenarios: Object.fromEntries(outcomes),
-      pending,
     };
   } finally {
     await rm(scratch, { recursive: true, force: true });
