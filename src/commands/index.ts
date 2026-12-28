@@ -12,27 +12,31 @@ import { url } from "./url.ts";
 const SUBCOMMANDS: readonly Subcommand[] = [status, refresh, url];
 
 export function registerCommands(pi: ExtensionAPI): void {
-  pi.registerCommand("cpa", { description: commandText.description, handler: run });
+  pi.registerCommand("cpa", {
+    description: commandText.description,
+    handler: (input, ctx) => run(input, ctx, pi),
+  });
 }
 
-async function run(input: string, ctx: ExtensionCommandContext): Promise<void> {
+async function run(input: string, ctx: ExtensionCommandContext, pi: ExtensionAPI): Promise<void> {
   // Without an interface neither questions nor results would be seen, so no subcommand starts at all.
   if (!ctx.hasUI) throw new Refusal(commandText.needsInterface);
   const [name = "", ...args] = input.split(/\s+/).filter(Boolean);
   try {
-    if (!name) return say(ctx, await overview(ctx), "info");
+    if (!name) return say(ctx, await overview(ctx, pi), "info");
     const subcommand = SUBCOMMANDS.find((candidate) => candidate.name === name);
     if (!subcommand) throw new Refusal(commandText.unknown(usages()));
-    await subcommand.run(args, ctx);
+    await subcommand.run(args, ctx, pi);
   } catch (error) {
     if (!(error instanceof Refusal)) throw error;
     say(ctx, error.notice, "error");
   }
 }
 
-async function overview(ctx: ExtensionCommandContext): Promise<string> {
+async function overview(ctx: ExtensionCommandContext, pi: ExtensionAPI): Promise<string> {
   const commands = SUBCOMMANDS.map(({ usage, summary }) => commandText.entry(usage, summary));
-  return [...(await statusLines(ctx)), "", commandText.commands, ...commands].join("\n");
+  const status = await statusLines(ctx, pi.getThinkingLevel());
+  return [...status, "", commandText.commands, ...commands].join("\n");
 }
 
 const usages = () => ["/cpa", ...SUBCOMMANDS.map(({ usage }) => usage)];

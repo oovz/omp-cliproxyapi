@@ -36,7 +36,12 @@ async function expectSignedIn(omp: OmpProfile, tui: TuiSession, bench: Bench, ro
 
   const { binding, ...settings } = JSON.parse((await omp.readAgentFile(CONFIG)) ?? "");
   expect(binding).toEqual({ salt: expect.any(String), digest: expect.any(String) });
-  const row = { api: "openai-responses", websockets: expect.any(Boolean), grammarTools: expect.any(Boolean) };
+  const row = {
+    api: "openai-responses",
+    websockets: expect.any(Boolean),
+    grammarTools: expect.any(Boolean),
+    announced: expect.any(Object),
+  };
   expect(JSON.parse((await omp.readAgentFile(SNAPSHOT)) ?? "")).toEqual({
     digest: binding.digest,
     mode: "default",

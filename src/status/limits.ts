@@ -1,10 +1,10 @@
 import type { Model } from "@oh-my-pi/pi-ai/types";
 import { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
 import { type Announced, validAnnounced } from "../catalog/announced.ts";
-import { realIds } from "../catalog/host-list.ts";
 import { PROTOCOLS } from "../catalog/models.ts";
 import { currentSnapshot } from "../catalog/snapshot.ts";
 import { PROVIDER_ID } from "../identity.ts";
+import { realModelId } from "../protocols/merged-models.ts";
 import { statusText } from "../text/status.ts";
 import type { StatusItem } from "./index.ts";
 
@@ -16,9 +16,9 @@ const { label, window, output, input, levels, unknown, tokens, notSent, noLevels
  * CLIProxyAPI announces, because OMP has rules for some model names and the user has `modelOverrides`. The
  * extension does not work against either, it only names the difference.
  */
-export const limitsStatus: StatusItem = ({ model }) => {
+export const limitsStatus: StatusItem = ({ model }, level) => {
   if (model?.provider !== PROVIDER_ID) return [statusText.line(label, statusText.otherProvider)];
-  const announced = announcedFor(model);
+  const announced = announcedFor(realModelId(model, level));
   const { contextWindow, maxTokens } = model;
   const maximum = maxTokens === null ? unknown : tokens(maxTokens);
   return [
@@ -48,10 +48,7 @@ const compare = <T extends number | string>(used: T | null, announced: T | false
     ? differs(typeof announced === "number" ? announced.toLocaleString("en-US") : announced)
     : "";
 
-function announcedFor(model: Model): Announced {
-  const [id = model.id, ...others] = new Set(realIds(model));
-  // OMP makes up the limits of a merged pair from both models, so neither of them alone is the measure.
-  if (others.length > 0) return {};
+function announcedFor(id: string): Announced {
   const { rows = {} } = currentSnapshot() ?? {};
   return validAnnounced((Object.hasOwn(rows, id) && rows[id]?.announced) || {});
 }

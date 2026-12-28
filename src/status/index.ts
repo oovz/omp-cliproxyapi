@@ -7,10 +7,14 @@ import { instructionsStatus } from "./instructions.ts";
 import { limitsStatus } from "./limits.ts";
 import { modelListStatus } from "./model-list.ts";
 import { protocolStatus } from "./protocol.ts";
+import { realModelStatus } from "./real-model.ts";
 import { routingStatus } from "./routing.ts";
 
-/** Lines about one subject. Reads only what is already known: showing the status sends no request. */
-export type StatusItem = (ctx: ExtensionCommandContext) => string[] | Promise<string[]>;
+/**
+ * Lines about one subject. Reads only what is already known: showing the status sends no request.
+ * `level` is the reasoning level of the session, which OMP does not include in the context.
+ */
+export type StatusItem = (ctx: ExtensionCommandContext, level?: string) => string[] | Promise<string[]>;
 
 /** In the order in which they are shown. */
 const ITEMS: readonly StatusItem[] = [
@@ -19,6 +23,7 @@ const ITEMS: readonly StatusItem[] = [
   modelListStatus,
   routingStatus,
   protocolStatus,
+  realModelStatus,
   // What OMP does with the current model
   limitsStatus,
   instructionsStatus,
@@ -26,6 +31,6 @@ const ITEMS: readonly StatusItem[] = [
   grammarToolsStatus,
 ];
 
-export async function statusLines(ctx: ExtensionCommandContext): Promise<string[]> {
-  return (await Promise.all(ITEMS.map((item) => item(ctx)))).flat();
+export async function statusLines(ctx: ExtensionCommandContext, level?: string): Promise<string[]> {
+  return (await Promise.all(ITEMS.map((item) => item(ctx, level)))).flat();
 }

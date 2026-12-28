@@ -32,6 +32,11 @@ export const statusText = {
       'unclear, because the model list names another protocol, so nothing is sent. Choose the model again with /model. If "modelOverrides" in the OMP model settings contains "api", remove it',
   },
 
+  realModel: {
+    label: "Model asked at the current thinking level",
+    state: (id: string) => `${id}. OMP shows it and its counterpart as one model`,
+  },
+
   limits: {
     /** Stands for all of them if the current model is not ours. */
     label: "Limits and input types",

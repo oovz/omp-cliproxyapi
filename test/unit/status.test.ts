@@ -6,7 +6,9 @@ import { connectionStatus } from "../../src/status/connection.ts";
 import { grammarToolsStatus } from "../../src/status/grammar-tools.ts";
 import { describeHost } from "../../src/status/host.ts";
 import { instructionsStatus } from "../../src/status/instructions.ts";
+import { limitsStatus } from "../../src/status/limits.ts";
 import { protocolStatus } from "../../src/status/protocol.ts";
+import { realModelStatus } from "../../src/status/real-model.ts";
 import { routingStatus } from "../../src/status/routing.ts";
 import { CONFIG, KEY, OTHER_KEY, SNAPSHOT, useEmptyProfile } from "./support.ts";
 
@@ -30,6 +32,8 @@ test.each([
   expect(await cacheStatus(ctx)).toEqual([`Prompt cache: ${reason}`]);
   expect(await protocolStatus(ctx)).toEqual([`Protocol of the current model: ${reason}`]);
   expect(await grammarToolsStatus(ctx)).toEqual([`Native grammar tools: ${reason}`]);
+  expect(await limitsStatus(ctx)).toEqual([`Limits and input types: ${reason}`]);
+  expect(await realModelStatus(ctx)).toEqual([]);
 });
 
 test.each([
@@ -115,20 +119,119 @@ test("routing by owner is shown as saved, and as unknown while the settings are 
   expect(await state("{")).toStartWith("Routing by model owner: unknown");
 });
 
-const PAIR = { thinking: { effortRouting: { off: "pair", low: "pair-thinking" } } };
+const PAIR = { id: "pair", thinking: { effortRouting: { off: "pair", low: "pair-thinking" } } };
+
+test.each([
+  ["off", "pair", OFF, "OpenAI Responses, the default"],
+  [undefined, "pair", OFF, "OpenAI Responses, the default"],
+  ["low", "pair-thinking", ON, "OpenAI Responses, the default"],
+])("for a merged pair at the level %p, the status is about %s", async (level, id, tools, protocol) => {
+  const binding = createBinding("http://127.0.0.1:1", KEY);
+  profile.write(CONFIG, { baseUrl: "http://127.0.0.1:1", binding });
+  const save = (rows: object) =>
+    profile.write(SNAPSHOT, { digest: binding.digest, mode: "default", fetchedAt: "2026-01-01", rows });
+  const plain = { ...NATIVE, grammarTools: false };
+  save({ pair: plain, "pair-thinking": NATIVE });
+  const pair = own({}, PAIR);
+  const [line = "", ...more] = await realModelStatus(pair, level);
+  expect(line).toStartWith(`Model asked at the current thinking level: ${id}. `);
+  expect(more).toEqual([]);
+  expect(await grammarToolsStatus(pair, level)).toEqual([`Native grammar tools: ${tools}`]);
+  expect(await protocolStatus(pair, level)).toEqual([`Protocol of the current model: ${protocol}`]);
+
+  // The other half of the pair does not help, because a request would be refused.
+  save({ [id === "pair" ? "pair-thinking" : "pair"]: NATIVE });
+  expect((await protocolStatus(pair, level))[0]).toStartWith("Protocol of the current model: none, ");
+  expect(await grammarToolsStatus(pair, level)).toEqual([`Native grammar tools: ${UNKNOWN}`]);
+});
+
+test("a model that stands only for itself has no line about its real ID", async () => {
+  const levels = { efforts: ["low", "high"] };
+  for (const thinking of [undefined, levels])
+    expect(await realModelStatus(own({}, { id: "native", thinking }), "low")).toEqual([]);
+});
 
 test.each<[string, string, object?]>([
   ["OpenAI Responses, the default", "native"],
   ["OpenAI Chat Completions, because of the model owner (moonshot)", "chat", { api: "openai-completions" }],
-  ["OpenAI Responses, the default", "shown", PAIR],
   ["none, because the model list no longer contains the model", "removed"],
   ["none, because the model list no longer contains the model", "constructor"],
   ["unclear, because the model list names another protocol", "chat"],
 ])("protocol of the current model: %s (%s, %j)", async (state, id, changes) => {
   const binding = createBinding("http://127.0.0.1:1", KEY);
   profile.write(CONFIG, { baseUrl: "http://127.0.0.1:1", binding });
-  const rows = { native: NATIVE, chat: { ...NATIVE, api: "openai-completions" }, "pair-thinking": NATIVE };
+  const rows = { native: NATIVE, chat: { ...NATIVE, api: "openai-completions" } };
   profile.write(SNAPSHOT, { digest: binding.digest, mode: "family", fetchedAt: "2026-01-01", rows });
   const [line] = await protocolStatus(own({}, { id, ...changes }));
   expect(line).toStartWith(`Protocol of the current model: ${state}`);
+});
+
+/** What the status says about the limits of a model whose row in the saved list contains `announced`. */
+async function limits(model: object, announced?: unknown, level?: string) {
+  const binding = createBinding("http://127.0.0.1:1", KEY);
+  profile.write(CONFIG, { baseUrl: "http://127.0.0.1:1", binding });
+  const rows = { shown: NATIVE, asked: { ...NATIVE, announced } };
+  profile.write(SNAPSHOT, { digest: binding.digest, mode: "default", fetchedAt: "2026-01-01", rows });
+  return limitsStatus(own({}, { id: "asked", ...USED, ...model }), level);
+}
+
+const USED = { contextWindow: 200_000, maxTokens: 5_000, input: ["text"] };
+const NOT_COMPARED = [
+  "Context window: 200,000 tokens",
+  "Output limit: 5,000 tokens",
+  "Input types: text",
+  "Thinking levels: none to choose from",
+];
+
+test("limits that are as CLIProxyAPI announces them need no comparison", async () => {
+  expect(await limits({}, USED)).toEqual(NOT_COMPARED);
+});
+
+test("limits that differ are compared with what CLIProxyAPI announces", async () => {
+  const announced = { contextWindow: 1_000_000, maxTokens: 9_000, input: ["text", "image"] };
+  expect(await limits({}, announced)).toEqual([
+    "Context window: 200,000 tokens. CLIProxyAPI announces 1,000,000",
+    "Output limit: 5,000 tokens. CLIProxyAPI announces 9,000",
+    "Input types: text. CLIProxyAPI announces text, image",
+    "Thinking levels: none to choose from",
+  ]);
+});
+
+test.each([
+  undefined,
+  null,
+  "text",
+  7,
+  [],
+  {},
+  { contextWindow: "1000", maxTokens: -1, input: "text" },
+  { contextWindow: null, maxTokens: 1.5, input: [{}, "video"] },
+])("with %j in the saved list there is no comparison, and the list stays usable", async (announced) => {
+  expect(await limits({}, announced)).toEqual(NOT_COMPARED);
+  expect((await protocolStatus(own({}, { id: "asked" })))[0]).toContain("OpenAI Responses");
+});
+
+test("the larger window, which CLIProxyAPI announces too, is no difference", async () => {
+  const [line] = await limits({ contextWindow: 400_000, maxContextWindow: 400_000 }, USED);
+  expect(line).toBe("Context window: 400,000 tokens");
+});
+
+test("an output limit that requests leave out is marked, unless the protocol needs one", async () => {
+  const output = async (api: string) =>
+    (await limits({ api, maxTokens: 16_384, omitMaxOutputTokens: true }, {}))[1];
+  const omitted = "Output limit: 16,384 tokens, only for OMP itself. Requests name no limit";
+  expect(await output("openai-responses")).toBe(omitted);
+  expect(await output("openai-completions")).toBe(omitted);
+  expect(await output("anthropic-messages")).toBe("Output limit: 16,384 tokens");
+});
+
+test("a merged pair is compared with the model that is really asked", async () => {
+  const thinking = { efforts: ["low", "high"], effortRouting: { off: "shown", low: "asked", high: "asked" } };
+  const pair = { id: "shown", reasoning: true, thinking };
+  const announced = { ...USED, contextWindow: 100_000 };
+  const [window, , , levels] = await limits(pair, announced, "high");
+  expect(window).toBe("Context window: 200,000 tokens. CLIProxyAPI announces 100,000");
+  expect(levels).toBe("Thinking levels: low, high");
+  // While reasoning is off the other model is asked, and the list says nothing about its limits.
+  expect((await limits(pair, announced, "off"))[0]).toBe("Context window: 200,000 tokens");
 });
