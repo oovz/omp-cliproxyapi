@@ -2,26 +2,22 @@
   {
     "id": "M1",
     "title": "Responses: sign in, automatic routing and a full tool round trip",
-    "platforms": "all",
-    "pending": true
+    "platforms": "all"
   },
   {
     "id": "M2",
     "title": "Messages: sign in, automatic routing and a full tool round trip",
-    "platforms": "all",
-    "pending": true
+    "platforms": "all"
   },
   {
     "id": "M3",
     "title": "Gemini: sign in, automatic routing and a full tool round trip",
-    "platforms": "all",
-    "pending": true
+    "platforms": "all"
   },
   {
     "id": "M4",
     "title": "Chat Completions: sign in, automatic routing and a full tool round trip",
-    "platforms": "all",
-    "pending": true
+    "platforms": "all"
   },
 
   {

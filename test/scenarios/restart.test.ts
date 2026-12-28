@@ -5,7 +5,7 @@ import { startBench } from "../bench/index.ts";
 import { ENHANCED_CATALOG } from "../bench/proxy.ts";
 import type { OmpProfile, TuiSession } from "../drivers/index.ts";
 import { scenario } from "../runner/scenario.ts";
-import { ageModels, CONFIG, requested, SNAPSHOT, signIn } from "./support.ts";
+import { ageModels, answerLogin, CONFIG, requested, SNAPSHOT, signIn } from "./support.ts";
 
 const MODEL = ["--model", "cliproxyapi/acme/coder"];
 /** Time for anything OMP or the extension might still send after a start. */
@@ -28,11 +28,7 @@ scenario("C3", "sign in with /login, restart, talk", async (s) => {
   const omp = await s.omp();
   {
     await using first = await omp.tui();
-    await first.submit("/login cliproxyapi");
-    await first.answer("CLIProxyAPI address", bench.proxy.url("main"));
-    await first.waitFor(/API key for[\s\S]*to submit/);
-    await first.typeSecret(bench.keys.primary);
-    first.press("enter");
+    await answerLogin(first, bench.keys.primary, bench.proxy.url("main"));
     await first.waitFor("Credentials saved to");
     expect(await first.exit()).toBe(0);
   }

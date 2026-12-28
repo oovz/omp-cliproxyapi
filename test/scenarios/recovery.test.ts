@@ -5,12 +5,14 @@ import { join } from "node:path";
 import { type Bench, startBench } from "../bench/index.ts";
 import { ENHANCED_CATALOG } from "../bench/proxy.ts";
 import { temporaryDirectory, writePlugin } from "../drivers/fixtures.ts";
-import type { OmpProfile, TuiSession } from "../drivers/index.ts";
+import type { OmpProfile } from "../drivers/index.ts";
 import type { LaunchOptions } from "../drivers/profile.ts";
 import { scenario } from "../runner/scenario.ts";
 import {
   activeLogins,
+  answerLogin,
   CONFIG,
+  KEY_FIELD,
   notices,
   oldExtension,
   ompLogin,
@@ -22,8 +24,6 @@ import {
 const MODEL = ["--model", "cliproxyapi/acme/coder"];
 /** Time for anything OMP or the extension might still send after a start. */
 const SETTLE_MS = 2_000;
-/** What OMP adds to a prompt for the user's answer. It is only there while the question is open. */
-const KEY_QUESTION = /API key for[\s\S]*to submit/;
 
 /** Start OMP and talk. The connection cannot be used, and the user is told why before and after trying. */
 async function expectStopped(omp: OmpProfile, bench: Bench, reason: string, launch: LaunchOptions = {}) {
@@ -63,14 +63,6 @@ async function expectConnected(omp: OmpProfile, bench: Bench, { key = "primary",
 
 const files = async (omp: OmpProfile) => [await omp.readAgentFile(CONFIG), await omp.readAgentFile(SNAPSHOT)];
 
-async function login(tui: TuiSession, address: string, key: string) {
-  await tui.submit("/login cliproxyapi");
-  await tui.answer("CLIProxyAPI address", address);
-  await tui.waitFor(KEY_QUESTION);
-  await tui.typeSecret(key);
-  tui.press("enter");
-}
-
 scenario("C7", "OMP cannot save the key", async (s) => {
   const bench = await s.use(startBench());
   const omp = await s.omp();
@@ -80,7 +72,7 @@ scenario("C7", "OMP cannot save the key", async (s) => {
   const held = bench.proxy.inject({ port: "team", path: ENHANCED_CATALOG, delay: release.promise });
   {
     await using tui = await omp.tui({ args: MODEL });
-    await login(tui, bench.proxy.url("team"), bench.keys.secondary);
+    await answerLogin(tui, bench.keys.secondary, bench.proxy.url("team"));
     await tui.waitFor("Checking");
     while (held.fired === 0) await Bun.sleep(20);
     // Another program writes to OMP's credential store and does not finish.
@@ -234,7 +226,7 @@ for (const kind of ["key", "OAuth sign-in"] as const) {
       expect(activeLogins(omp)).toEqual(before);
       if (way === "/login") {
         await using tui = await omp.tui();
-        await login(tui, bench.proxy.url("main"), primary);
+        await answerLogin(tui, primary, bench.proxy.url("main"));
         await tui.waitFor("Credentials saved to");
       } else await signIn(omp, bench);
       expect(bench.proxy.requests).toMatchObject([
@@ -275,7 +267,7 @@ scenario("C13", async (s) => {
   await tui.submit("/login cliproxyapi");
   await tui.waitFor(wrapped(`CLIProxyAPI address (press Enter for ${root})`));
   tui.press("enter");
-  await tui.waitFor(KEY_QUESTION);
+  await tui.waitFor(KEY_FIELD);
   await tui.typeSecret(bench.keys.primary);
   tui.press("enter");
   await tui.waitFor("Credentials saved to");

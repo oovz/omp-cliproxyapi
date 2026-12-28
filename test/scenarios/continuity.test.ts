@@ -4,11 +4,11 @@ import { join } from "node:path";
 import { type Bench, type Channel, type ChannelKind, startBench } from "../bench/index.ts";
 import { OWNERSHIP_CATALOG } from "../bench/proxy.ts";
 import type { Fact, Probe } from "../bench/record.ts";
-import { type IncomingCall, REASONING_STATE, type Reply } from "../bench/upstream.ts";
+import { REASONING_STATE, type Reply } from "../bench/upstream.ts";
 import type { RpcSession } from "../drivers/index.ts";
 import { SubagentTeam, subagentOf } from "../drivers/subagents.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
-import { CONFIG, edit, history, inference, notices, signIn, toolsRun } from "./support.ts";
+import { asOffered, CONFIG, edit, history, inference, notices, signIn, toolsRun } from "./support.ts";
 
 const MODEL = "acme/shared";
 const SELECT = { args: ["--model", `cliproxyapi/${MODEL}`] };
@@ -108,15 +108,6 @@ const refresh = async (rpc: RpcSession) => notices((await rpc.prompt("/cpa refre
 const REFRESHED = "The model list is up to date. 1 model is available.";
 const changedTo = ({ name }: Protocol) =>
   `CLIProxyAPI changed ${MODEL}. The change applies from the next message. Its protocol is now ${name}.`;
-
-/** Call tools by the names they were offered under. With Messages, OMP puts a "_" in front of them. */
-function asOffered(reply: Reply, { body }: IncomingCall): Reply {
-  const offered = (body.tools ?? []).map((tool: { name?: string }) => tool.name);
-  const tools = reply.tools?.map((tool) =>
-    offered.includes(`_${tool.name}`) ? { ...tool, name: `_${tool.name}` } : tool,
-  );
-  return { ...reply, tools };
-}
 
 /** A tool without a grammar that leaves a line behind every time it runs. The line is also its result. */
 const shell = (line: string) => ({ name: "bash", arguments: { command: `echo ${line} | tee -a runs.txt` } });
