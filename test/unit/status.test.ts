@@ -4,6 +4,7 @@ import { Settings, withActiveSettings } from "@oh-my-pi/pi-coding-agent/config/s
 import { createBinding } from "../../src/profile/binding.ts";
 import { cacheStatus } from "../../src/status/cache.ts";
 import { connectionStatus } from "../../src/status/connection.ts";
+import { effortUpdatesStatus } from "../../src/status/effort-updates.ts";
 import { grammarToolsStatus } from "../../src/status/grammar-tools.ts";
 import { describeHost } from "../../src/status/host.ts";
 import { instructionsStatus } from "../../src/status/instructions.ts";
@@ -33,6 +34,7 @@ test.each([
   expect(await instructionsStatus(ctx)).toEqual([`Developer instructions: ${reason}`]);
   expect(await cacheStatus(ctx)).toEqual([`Prompt cache: ${reason}`]);
   expect(await protocolStatus(ctx)).toEqual([`Protocol of the current model: ${reason}`]);
+  expect(await effortUpdatesStatus(ctx)).toEqual([`Thinking level updates: ${reason}`]);
   expect(await grammarToolsStatus(ctx)).toEqual([`Native grammar tools: ${reason}`]);
   expect(await limitsStatus(ctx)).toEqual([`Limits and input types: ${reason}`]);
   expect(await realModelStatus(ctx)).toEqual([]);
@@ -88,6 +90,21 @@ test.each([
 ])("developer instructions: %s", async (state, ctx) => {
   const [line] = await instructionsStatus(ctx);
   expect(line).toStartWith(`Developer instructions: ${state}`);
+});
+
+const UPDATES = { supportsConfigurationUpdate: true };
+
+test.each([
+  ["on, OMP sends a new level as an update", own(UPDATES, { reasoning: true })],
+  ["off, ", own({ supportsConfigurationUpdate: false }, { reasoning: true })],
+  ["do not apply, because the model has no thinking levels", own(UPDATES)],
+  [
+    "do not apply to the protocol of this model",
+    own(UPDATES, { reasoning: true, api: "openai-completions" }),
+  ],
+])("thinking level updates: %s", async (state, ctx) => {
+  const [line] = await effortUpdatesStatus(ctx);
+  expect(line).toStartWith(`Thinking level updates: ${state}`);
 });
 
 const ON = "on, OMP tools with a grammar are sent in their native format";
