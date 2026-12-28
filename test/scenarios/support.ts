@@ -98,10 +98,10 @@ export async function requested(bench: Bench, count: number) {
 }
 
 /** Everything that asked a model for something, in order. */
+export const inference = (bench: Bench) =>
+  bench.proxy.requests.filter(({ upgrade, method }) => upgrade || method === "POST");
 export const attempts = (bench: Bench) =>
-  bench.proxy.requests
-    .filter(({ upgrade, method }) => upgrade || method === "POST")
-    .map(({ upgrade, client }) => `${upgrade ? "handshake" : "request"} ${client.status}`);
+  inference(bench).map(({ upgrade, client }) => `${upgrade ? "handshake" : "request"} ${client.status}`);
 
 /** Tools that ran. OMP also reports calls that it drops, and marks their results as not executed. */
 export function toolsRun(frames: RpcFrame[]): string[] {

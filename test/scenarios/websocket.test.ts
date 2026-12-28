@@ -8,6 +8,7 @@ import type { RpcFrame, RpcSession } from "../drivers/index.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
 import {
   attempts,
+  inference,
   KEEP,
   KEY_QUESTION,
   NEW,
@@ -315,8 +316,10 @@ for (const [name, { line, key, reason, next }] of Object.entries(CHANGES)) {
     expect(bench.upstreams.codex.requests).toEqual([]);
 
     expect(await rpc.prompt("Go on")).toMatchObject(completed);
-    expect(attempts(bench)).toEqual(["handshake 405", "handshake 101"]);
-    expect(sockets(bench)).toMatchObject([OLD, next]);
+    // OMP has learned that this address takes no WebSockets, whatever the key is.
+    const sameAddress = next.path === OLD.path;
+    expect(attempts(bench)).toEqual(["handshake 405", sameAddress ? "request 200" : "handshake 101"]);
+    expect(inference(bench)).toMatchObject([OLD, next]);
   });
 }
 
@@ -348,9 +351,9 @@ scenario("W6", "keys in the headers of modelOverrides are never sent", async (s)
   expect(await rpc.prompt("Go on")).toMatchObject(completed);
   expect(attempts(bench)).toEqual(["handshake 101", "handshake 405", "request 200"]);
   // Exactly these keys. The marker shows that OMP does apply the headers of the user.
-  const inference = bench.proxy.requests.filter(({ upgrade, method }) => upgrade || method === "POST");
-  expect(inference.map(({ keys }) => keys)).toEqual([{ authorization: "primary" }, secondary, secondary]);
-  for (const request of inference) expect(request.headers).toContain("x-marker");
+  const sent = inference(bench);
+  expect(sent.map(({ keys }) => keys)).toEqual([{ authorization: "primary" }, secondary, secondary]);
+  for (const { headers } of sent) expect(headers).toContain("x-marker");
   for (const { keys } of bench.proxy.requests) {
     expect(["primary", "secondary"]).toContain(keys.authorization as string);
     expect(Object.keys(keys)).toEqual(["authorization"]);
