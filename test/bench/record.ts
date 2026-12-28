@@ -61,6 +61,8 @@ export interface BodyFacts {
   /** Top-level Responses `instructions`. */
   instructions: string | null;
   cacheKey: string | null;
+  /** The reply that a Responses request continues, `previous_response_id`. */
+  previousResponse: string | null;
 }
 
 export interface RequestRecord {
@@ -225,6 +227,7 @@ function readBody(pathAndQuery: string, body: Json, labels: Labels): BodyFacts {
   const reader = READERS.find((candidate) => candidate.path.test(path));
   const instructions = text(body.instructions);
   const cacheKey = text(body.prompt_cache_key);
+  const previousResponse = text(body.previous_response_id);
   return {
     model: text(body.model) ?? reader?.model?.(path) ?? null,
     stream: typeof body.stream === "boolean" ? body.stream : null,
@@ -236,6 +239,7 @@ function readBody(pathAndQuery: string, body: Json, labels: Labels): BodyFacts {
     turns: reader?.turns(body, labels) ?? [],
     instructions: instructions === null ? null : labels.of("instructions", instructions),
     cacheKey: cacheKey === null ? null : labels.of("cache", cacheKey),
+    previousResponse: previousResponse === null ? null : labels.of("response", previousResponse),
   };
 }
 

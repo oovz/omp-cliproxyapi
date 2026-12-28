@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { deltaText, json, readStream, send } from "./client.ts";
 import { type Bench, DEFAULT_CHANNELS, startBench } from "./index.ts";
-import { ENHANCED_CATALOG, OWNERSHIP_CATALOG } from "./proxy.ts";
+import { ENHANCED_CATALOG, type MessageCut, OWNERSHIP_CATALOG } from "./proxy.ts";
 
 const CODEX = "acme/coder";
 const CHAT = "acme/writer";
@@ -45,7 +45,7 @@ function opens(socket: WebSocket): Promise<boolean> {
   return promise;
 }
 /** Ask over an open WebSocket and wait for the whole reply. */
-function askOver(socket: WebSocket, text = PROMPT) {
+function askOver(socket: WebSocket, text = PROMPT, previous?: string) {
   const { promise, resolve, reject } = Promise.withResolvers<{ type: string }[]>();
   const events: { type: string }[] = [];
   socket.onmessage = ({ data }) => {
@@ -55,7 +55,8 @@ function askOver(socket: WebSocket, text = PROMPT) {
   };
   socket.onclose = () => reject(new Error(`WebSocket closed after ${events.at(-1)?.type}`));
   const input = [{ type: "message", role: "user", content: [{ type: "input_text", text }] }];
-  socket.send(JSON.stringify({ type: "response.create", model: CODEX, reasoning: { effort: "low" }, input }));
+  const request = { type: "response.create", model: CODEX, reasoning: { effort: "low" }, input };
+  socket.send(JSON.stringify({ ...request, previous_response_id: previous }));
   return promise;
 }
 const only = <T>(items: T[]): T => {
@@ -186,6 +187,79 @@ describe("normal operation", () => {
       client: { status: 101 },
       cpa: { path: "/v1/responses", status: 101 },
     });
+  });
+});
+
+describe("breaking an open WebSocket", () => {
+  /** Resolves with the types of all events that arrive before the connection ends. */
+  function untilClosed(socket: WebSocket) {
+    const { promise, resolve } = Promise.withResolvers<string[]>();
+    const types: string[] = [];
+    socket.onmessage = ({ data }) => types.push(JSON.parse(String(data)).type);
+    socket.onclose = () => resolve(types);
+    return promise;
+  }
+  const ending = async (cut: MessageCut) => {
+    const injected = bench.proxy.inject({ upgrade: true, times: 1, cut });
+    const socket = openSocket();
+    expect(await opens(socket)).toBe(true);
+    // Asking sets the handlers of a complete reply, so they are replaced afterwards.
+    askOver(socket).catch(() => {});
+    const types = await untilClosed(socket);
+    return { injected, types, record: only(bench.proxy.requests) };
+  };
+
+  test("right after a chosen event, which still arrives, and nothing after it", async () => {
+    bench.upstreams.codex.enqueue({ text: "abcdef" });
+    const { injected, types, record } = await ending({ after: "response.output_text.delta" });
+    expect(injected.fired).toBe(1);
+    // The reply has two of them.
+    expect(types.filter((type) => type === "response.output_text.delta")).toHaveLength(1);
+    expect(types.at(-1)).toBe("response.output_text.delta");
+    expect(record.client).toEqual({ status: 101, outcome: "cut" });
+    expect(Object.values(record.messages?.received ?? {}).reduce((sum, count) => sum + count)).toBe(
+      types.length,
+    );
+    expect(bench.proxy.injections).toMatchObject([
+      { action: "cut", detail: "after response.output_text.delta", request: record.id },
+    ]);
+  });
+
+  test("before any answer, once the upstream has the request", async () => {
+    bench.upstreams.codex.enqueue({ stall: { after: "headers", until: new Promise(() => {}) } });
+    const { requests } = bench.upstreams.codex;
+    const until = (async () => {
+      while (!requests[0]?.faults.length) await Bun.sleep(10);
+    })();
+    const { types, record } = await ending({ after: "response.create", until });
+    expect(types).toEqual([]);
+    expect(record.messages).toMatchObject({ sent: [{ type: "response.create" }], received: {} });
+    expect(only(requests).faults).toEqual(["stall:headers"]);
+  });
+
+  test("in a later exchange of the same connection", async () => {
+    bench.proxy.inject({ upgrade: true, cut: { after: "response.created", exchange: 2 } });
+    const socket = openSocket();
+    expect(await opens(socket)).toBe(true);
+    expect((await askOver(socket)).at(-1)?.type).toBe("response.completed");
+    await expect(askOver(socket)).rejects.toThrow("closed after response.created");
+    const { messages, client } = only(bench.proxy.requests);
+    expect(client.outcome).toBe("cut");
+    expect(messages?.sent).toHaveLength(2);
+    expect(messages?.received).toMatchObject({ "response.created": 2, "response.completed": 1 });
+  });
+
+  test("records link a continued conversation to the reply it continues", async () => {
+    const socket = openSocket();
+    expect(await opens(socket)).toBe(true);
+    const response = ((await askOver(socket)).at(-1) as unknown as { response: { id: string } }).response;
+    await askOver(socket, PROMPT, response.id);
+    socket.close();
+    const { messages } = only(bench.proxy.requests);
+    const [first] = messages?.completed ?? [];
+    expect(first).toMatch(/^response#\d+$/);
+    expect(messages?.sent.map(({ body }) => body?.previousResponse)).toEqual([null, first as string]);
+    expect(messages?.completed).toHaveLength(2);
   });
 });
 
@@ -324,6 +398,19 @@ describe("observing proxy", () => {
         cpa: { path: "/v1/models?client_version=pi", status: 200 },
       },
       { port: "team", mounted: false, path: "/v1/models", client: { status: 404 }, cpa: null },
+    ]);
+  });
+
+  test("a port can lead to the same CLIProxyAPI below its prefix, too", async () => {
+    await using nested = await startBench({ ports: [{ name: "main", mount: "/team", nested: "/deep" }] });
+    const { proxy, keys } = nested;
+    const list = (root: string) => send(root, "/v1/models?client_version=pi", keys.primary);
+    for (const root of [proxy.url("main"), `${proxy.url("main")}/deep`]) {
+      expect((await list(root)).status).toBe(200);
+    }
+    expect(proxy.requests).toMatchObject([
+      { path: "/team/v1/models?client_version=pi", cpa: { path: "/v1/models?client_version=pi" } },
+      { path: "/team/deep/v1/models?client_version=pi", cpa: { path: "/v1/models?client_version=pi" } },
     ]);
   });
 

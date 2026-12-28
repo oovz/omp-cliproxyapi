@@ -7,6 +7,7 @@ import {
 } from "node:http";
 import { createServer as createTlsServer } from "node:https";
 import { connect, type Socket } from "node:net";
+import { Transform } from "node:stream";
 import { EXTENSIONS_HEADER, MessageReader, rawHead } from "./frames.ts";
 import { cutAfterFlush, type Delay, listen, READ_MS, readAll, sendBody, waitWhileOpen } from "./http.ts";
 import type { MessageFacts, Recorder, RequestRecord } from "./record.ts";
@@ -15,6 +16,8 @@ export interface ProxyPort {
   name: string;
   /** Mount prefix, empty or like `/team/v1`. Requests outside it get a 404 and never reach CLIProxyAPI. */
   mount: string;
+  /** A further prefix below `mount`, like `/deep`, that leads to the same place. For an address and its parent. */
+  nested?: string;
   /** A fixed port, for addresses the user does not type. Only one bench at a time can have it. */
   port?: number;
   /** Serve HTTPS with this certificate, see `selfSigned`. */
@@ -38,7 +41,8 @@ export interface Injection {
   path?: string | RegExp;
   /**
    * Match WebSocket handshakes, and only those. Without it an injection never matches one. `cut` then drops
-   * the connection before or after the 101 of CLIProxyAPI reaches the client. `rewrite` is not possible.
+   * the connection before or after the 101 of CLIProxyAPI reaches the client, or after a message that went
+   * through the WebSocket. `rewrite` is not possible.
    */
   upgrade?: boolean;
   /** Number of requests to change. Defaults to all. */
@@ -55,7 +59,17 @@ export interface Injection {
   // biome-ignore lint/suspicious/noExplicitAny: the shape depends on the endpoint
   rewrite?: (body: any) => unknown;
   /** Let CLIProxyAPI handle the request, then drop the connection to the client. */
-  cut?: "before-headers" | "after-headers";
+  cut?: "before-headers" | "after-headers" | MessageCut;
+}
+
+/** Breaks an open WebSocket right after a message, which still arrives. */
+export interface MessageCut {
+  /** Type of the message, of either side. `response.create` is the request of the client. */
+  after: string;
+  /** In which exchange, counted by the requests on this connection. Defaults to the first. */
+  exchange?: number;
+  /** Break off only when this settles. Nothing that arrives in the meantime is passed on. */
+  until?: Promise<unknown>;
 }
 
 export interface InjectionRecord {
@@ -84,8 +98,10 @@ export interface ProxyRecord extends RequestRecord {
 export interface SocketMessages {
   /** Messages of the client, in order. `type` is `response.create` for a request to a model. */
   sent: ({ at: number; type: string | null } & MessageFacts)[];
-  /** How many events of each type CLIProxyAPI sent. */
+  /** How many events of each type CLIProxyAPI sent, without those that a cut kept from the client. */
   received: Record<string, number>;
+  /** Labels of the replies that arrived completely, to compare with `previousResponse` of a request. */
+  completed: string[];
 }
 
 export interface ActiveInjection extends Disposable {
@@ -113,6 +129,7 @@ class Rule implements ActiveInjection {
   ) {
     const { respond, redirect, rewrite, cut } = injection;
     if (injection.upgrade && rewrite) throw new Error("A handshake has no body to rewrite");
+    if (!injection.upgrade && typeof cut === "object") throw new Error("Only a WebSocket has messages");
     const exclusive = [respond, redirect, rewrite, cut].filter((action) => action !== undefined).length;
     if (exclusive > 1) throw new Error("An injection takes one of respond, redirect, rewrite and cut");
     if (exclusive === 0 && injection.delay === undefined && !injection.headers) {
@@ -142,8 +159,9 @@ const eventType = (event: unknown): string | null => {
 };
 
 /** Path below the mount prefix, or null when the request is outside it. */
-function belowMount(mount: string, path: string): string | null {
-  return path.startsWith(`${mount}/`) ? path.slice(mount.length) : null;
+function belowMount({ mount, nested }: ProxyPort, path: string): string | null {
+  const prefix = nested && path.startsWith(`${mount}${nested}/`) ? mount + nested : mount;
+  return path.startsWith(`${prefix}/`) ? path.slice(prefix.length) : null;
 }
 
 export async function startProxy(
@@ -160,7 +178,7 @@ export async function startProxy(
     const record: ProxyRecord = {
       ...recorder.open(request),
       port: port.name,
-      mounted: belowMount(port.mount, request.url ?? "") !== null,
+      mounted: belowMount(port, request.url ?? "") !== null,
       upgrade,
       messages: null,
       client: { status: null, outcome: "pending" },
@@ -196,7 +214,7 @@ export async function startProxy(
 
     const raw = await readAll(request);
     recorder.readBody(record, raw);
-    const path = belowMount(port.mount, request.url ?? "");
+    const path = belowMount(port, request.url ?? "");
     if (path === null) return answer(404, {}, "Outside the mount prefix");
 
     const { injection, log } = take(record, path);
@@ -221,7 +239,7 @@ export async function startProxy(
       return answer(status, { ...extra, location: to });
     }
 
-    const sent = { path: belowMount(port.mount, record.path) ?? "", status: null as number | null };
+    const sent = { path: belowMount(port, record.path) ?? "", status: null as number | null };
     record.cpa = sent;
     const headers: IncomingHttpHeaders = { ...request.headers, host: cpa.host };
     // An edited body has to be readable, so CLIProxyAPI must not compress it.
@@ -293,7 +311,7 @@ export async function startProxy(
       const length = Buffer.byteLength(text);
       socket.end(rawHead(status, { ...headers, "content-length": length, connection: "close" }) + text);
     };
-    const path = belowMount(port.mount, request.url ?? "");
+    const path = belowMount(port, request.url ?? "");
     if (path === null) return refuse(404, {});
 
     const { injection, log } = take(record, path);
@@ -314,7 +332,7 @@ export async function startProxy(
       log("redirect", `${status} to ${new URL(to).pathname}`);
       return refuse(status, { ...extra, location: to });
     }
-    const sent = { path: belowMount(port.mount, record.path) ?? "", status: null as number | null };
+    const sent = { path: belowMount(port, record.path) ?? "", status: null as number | null };
     record.cpa = sent;
     const upstream = connect(Number(cpa.port), cpa.hostname, () => {
       const lines = [`${request.method} ${path} HTTP/1.1`];
@@ -341,16 +359,34 @@ export async function startProxy(
       }
       client.status = status;
       const lines = added.map((name) => `\r\n${name}: ${extra[name]}`).join("");
-      const rest = answer.subarray(end);
-      socket.write(Buffer.concat([answer.subarray(0, end), Buffer.from(lines), rest]));
+      const rest = answer.subarray(end + 4);
+      socket.write(Buffer.concat([answer.subarray(0, end), Buffer.from(`${lines}\r\n\r\n`)]));
       if (cut === "after-headers") {
         client.outcome = "cut";
         log("cut", cut);
         setTimeout(() => socket.destroy(), READ_MS);
         return;
       }
-      if (status === 101) observe(record, socket, upstream, [head, rest.subarray(4)]);
-      if (head.length > 0) upstream.write(head);
+      if (status === 101) {
+        const { sent, received } = observe(
+          record,
+          typeof cut === "object" ? cut : undefined,
+          async (what) => {
+            client.outcome = "cut";
+            log("cut", what);
+            await Bun.sleep(READ_MS);
+            socket.destroy();
+          },
+        );
+        for (const stream of [sent, received]) stream.on("error", () => socket.destroy());
+        sent.write(head);
+        received.write(rest);
+        socket.pipe(sent).pipe(upstream);
+        upstream.pipe(received).pipe(socket);
+        return;
+      }
+      upstream.write(head);
+      socket.write(rest);
       socket.pipe(upstream);
       upstream.pipe(socket);
     });
@@ -359,33 +395,61 @@ export async function startProxy(
     socket.once("close", () => upstream.destroy());
   }
 
-  /** Write down the messages of both directions, starting with the bytes that came along with the handshake. */
-  function observe(record: ProxyRecord, client: Socket, server: Socket, [first, second]: [Buffer, Buffer]) {
-    const messages: SocketMessages = { sent: [], received: {} };
+  /**
+   * Write down the messages of both directions, which pass through the returned streams. After the message
+   * named by `cut` nothing else passes, and `breakOff` is called.
+   */
+  function observe(record: ProxyRecord, cut: MessageCut | undefined, breakOff: (what: string) => void) {
+    const messages: SocketMessages = { sent: [], received: {}, completed: [] };
     record.messages = messages;
-    const follow = (socket: Socket, start: Buffer, onMessage: (text: string) => void) => {
-      const reader = new MessageReader(onMessage);
-      const read = (chunk: Buffer) => {
-        try {
-          reader.push(chunk);
-        } catch (error) {
-          // Records with a gap would let a scenario pass that saw nothing.
-          messages.received[`bench-error:${(error as Error).message}`] = 1;
-          client.destroy();
-        }
-      };
-      read(start);
-      socket.on("data", read);
+    let broken = false;
+    /** Returns whether this message was the last one. */
+    const isLast = (type: string | null): boolean => {
+      const exchange = messages.sent.filter((message) => message.type === "response.create").length;
+      if (broken || type !== cut?.after || exchange !== (cut.exchange ?? 1)) return false;
+      broken = true;
+      Promise.resolve(cut.until).then(() => breakOff(`after ${type}`));
+      return true;
     };
-    follow(client, first, (text) => {
-      const facts: MessageFacts = { path: record.path, body: null, probe: {} };
-      const type = eventType(recorder.readBody(facts, Buffer.from(text)));
-      messages.sent.push({ at: recorder.now(), type, ...facts });
-    });
-    follow(server, second, (text) => {
-      const type = eventType(JSON.parse(text)) ?? "unknown";
-      messages.received[type] = (messages.received[type] ?? 0) + 1;
-    });
+    const follow = (onMessage: (text: string) => string | null): Transform => {
+      /** Bytes of the current chunk that follow the last message. */
+      let withheld = 0;
+      const reader = new MessageReader((text, rest) => {
+        if (isLast(onMessage(text))) withheld = rest;
+      });
+      return new Transform({
+        transform(chunk: Buffer, _encoding, done) {
+          const passing = !broken;
+          try {
+            reader.push(chunk);
+          } catch (error) {
+            // Records with a gap would let a scenario pass that saw nothing.
+            messages.received[`bench-error:${(error as Error).message}`] = 1;
+            return done(error as Error);
+          }
+          done(null, passing ? chunk.subarray(0, chunk.length - withheld) : undefined);
+        },
+      });
+    };
+    return {
+      // Also written down after the cut, so that a repetition on the broken connection would show.
+      sent: follow((text) => {
+        const facts: MessageFacts = { path: record.path, body: null, probe: {} };
+        const type = eventType(recorder.readBody(facts, Buffer.from(text)));
+        messages.sent.push({ at: recorder.now(), type, ...facts });
+        return type;
+      }),
+      received: follow((text) => {
+        if (broken) return null;
+        const event = JSON.parse(text);
+        const type = eventType(event) ?? "unknown";
+        messages.received[type] = (messages.received[type] ?? 0) + 1;
+        if (type === "response.completed") {
+          messages.completed.push(recorder.labels.of("response", String(event.response?.id)));
+        }
+        return type;
+      }),
+    };
   }
 
   await using started = new AsyncDisposableStack();

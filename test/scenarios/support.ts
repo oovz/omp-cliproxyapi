@@ -7,6 +7,15 @@ import type { OmpProfile, RpcFrame } from "../drivers/index.ts";
 export const CONFIG = "omp-cliproxyapi.json";
 export const SNAPSHOT = "omp-cliproxyapi-catalog.json";
 
+/** Setting of OMP that allows WebSockets. It is off by default. */
+export const WEBSOCKETS = "providers.openaiResponsesWebsockets";
+
+/** Questions of `/cpa url` and `/cpa key`, and the answers to the first one. */
+export const WHICH_KEY = "Which API key";
+export const KEEP = "Keep the current key";
+export const NEW = "Enter a new key";
+export const KEY_QUESTION = "API key for http";
+
 /** Matches a text that the terminal may have wrapped anywhere. Spaces and line breaks do not count. */
 export const wrapped = (text: string): RegExp =>
   new RegExp([...text.replace(/\s/g, "")].map((character) => RegExp.escape(character)).join("\\s*"));
@@ -86,6 +95,23 @@ export async function requested(bench: Bench, count: number) {
     if (Date.now() > deadline) throw new Error(`Only ${bench.proxy.requests.length} requests arrived`);
     await Bun.sleep(20);
   }
+}
+
+/** Everything that asked a model for something, in order. */
+export const inference = (bench: Bench) =>
+  bench.proxy.requests.filter(({ upgrade, method }) => upgrade || method === "POST");
+export const attempts = (bench: Bench) =>
+  inference(bench).map(({ upgrade, client }) => `${upgrade ? "handshake" : "request"} ${client.status}`);
+
+/** Tools that ran. OMP also reports calls that it drops, and marks their results as not executed. */
+export function toolsRun(frames: RpcFrame[]): string[] {
+  const dropped = frames
+    .filter(({ result }) => (result as { details?: { executed?: boolean } })?.details?.executed === false)
+    .map(({ toolCallId }) => toolCallId);
+  return frames
+    .filter(({ type, toolCallId }) => type === "tool_execution_start" && !dropped.includes(toolCallId))
+    .map(({ toolName }) => String(toolName))
+    .sort();
 }
 
 /** What the user was told while OMP wrote these frames. */
