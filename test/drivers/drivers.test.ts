@@ -84,6 +84,13 @@ test(
     await tui.typeSecret(SECRET);
     tui.press("enter");
     await tui.waitFor(`received ${SECRET.length}`);
+
+    const pasted = `${SECRET}-pasted`;
+    await tui.submit("/ask hidden");
+    await tui.waitFor("Your value");
+    await tui.typeSecret(pasted, { paste: true });
+    tui.press("enter");
+    await tui.waitFor(`received ${pasted.length}`);
     expect(tui.everShown(SECRET)).toBe(false);
 
     await tui.submit("/ask");
