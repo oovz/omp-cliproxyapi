@@ -62,6 +62,8 @@ test(
 
     await using tui = await omp.tui();
     await tui.submit("/reload");
+    // OMP discards what is typed while the command runs.
+    await tui.waitFor("restart omp to apply their changes");
     await tui.submit("/cpa");
     await tui.waitFor("CLIProxyAPI is not connected.");
     expect(await loadFailures(omp)).toEqual([]);

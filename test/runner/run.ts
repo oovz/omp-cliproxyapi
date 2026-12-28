@@ -1,12 +1,15 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { CPA_VERSION } from "../bench/cpa.ts";
 import { REPOSITORY } from "../drivers/candidate.ts";
 import { OMP_VERSION, toolEnvironment } from "../drivers/index.ts";
 import { type JournalEntry, judge, type Outcome, runEnvironment, SCENARIO_LIST } from "./plan.ts";
 
 export interface RunOptions {
   ids: string[];
+  /** Scenarios that are left out because they have no test yet. Only named in the report. */
+  pending?: string[];
   /** Install this `npm pack` file instead of linking the checkout. */
   package?: string;
   /** Number of test files to run at the same time. */
@@ -20,13 +23,18 @@ export interface Report {
   ok: boolean;
   platform: string;
   omp: string;
+  /** Version of every scenario that does not ask for another one. */
+  cliproxyapi: string;
   extension: { kind: "checkout" } | { kind: "package"; sha512: string };
   scenarios: Record<string, Outcome>;
+  /** Not run, because no test exists yet. */
+  pending: string[];
 }
 
 /** Run the given scenarios in a separate `bun test` process and judge the result independently of its exit code. */
 export async function runScenarios(options: RunOptions): Promise<Report> {
-  const { ids, jobs = 1, list = SCENARIO_LIST, directory = join(REPOSITORY, "test/scenarios") } = options;
+  const { ids, pending = [], jobs = 1, list = SCENARIO_LIST } = options;
+  const { directory = join(REPOSITORY, "test/scenarios") } = options;
   const file = options.package ? resolve(options.package) : undefined;
   const digest = file
     ? new Bun.CryptoHasher("sha512").update(await Bun.file(file).bytes()).digest("hex")
@@ -60,8 +68,10 @@ export async function runScenarios(options: RunOptions): Promise<Report> {
       ok: exitCode === 0 && [...outcomes.values()].every((outcome) => outcome === "passed"),
       platform: `${process.platform}-${process.arch}`,
       omp: OMP_VERSION,
+      cliproxyapi: CPA_VERSION,
       extension: digest ? { kind: "package", sha512: digest } : { kind: "checkout" },
       scenarios: Object.fromEntries(outcomes),
+      pending,
     };
   } finally {
     await rm(scratch, { recursive: true, force: true });

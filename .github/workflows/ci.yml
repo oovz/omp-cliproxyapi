@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Every commit on main keeps its own result.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS arm64
+            runner: macos-15
+          - name: Linux x64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run check
+
+      # The two hashed files contain the digests of all releases. The tests check the digest of every file
+      # listed here again before they use it. Unpacked files are left out, because nothing would check them.
+      - name: Cache the OMP and CLIProxyAPI releases
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/releases/omp-*
+            ${{ runner.temp }}/releases/cliproxyapi/*.tar.gz
+          key: releases-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('test/drivers/omp-release.ts', 'test/bench/cpa.ts') }}
+
+      # Which scenarios run is decided by test/scenarios.json. Every key in them is invented by the test.
+      - name: Run the scenarios of all platforms
+        run: npm run scenario -- --ci --report "$RUNNER_TEMP/report.json"
+        env:
+          OMP_CLIPROXYAPI_TEST_CACHE: ${{ runner.temp }}/releases
+
+      # Only versions, scenario IDs and their outcomes. No requests, keys or screens.
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: report-${{ runner.os }}-${{ runner.arch }}
+          path: ${{ runner.temp }}/report.json
+          if-no-files-found: ignore

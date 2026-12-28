@@ -34,9 +34,12 @@ export async function readAll(request: IncomingMessage): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
+/** Time for the client to read what was sent. Some discard it if the connection ends at the same moment. */
+const READ_MS = 50;
+
 /** Sends what was written so far, then closes the connection without finishing the response. */
 export function cutAfterFlush(response: ServerResponse): void {
-  response.socket?.end();
+  setTimeout(() => response.socket?.end(), READ_MS);
 }
 
 export function sendBody(
