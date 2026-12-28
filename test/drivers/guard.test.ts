@@ -44,7 +44,6 @@ test(
     const [sent] = posts(bench);
     expect(sent?.keys).toEqual({ authorization: "primary" });
     expect(sent?.headers).toContain("x-kept");
-    expect(sent?.headers).not.toContain("cf-aig-authorization");
     expect(posts(bench)).toHaveLength(1);
 
     // Control: a provider without the extension does send all of them, and the receiver sees it.
@@ -56,9 +55,9 @@ test(
       authorization: "secondary",
       "x-api-key": "secondary",
       "x-goog-api-key": "secondary",
+      "cf-aig-authorization": "secondary",
     };
     expect(unguarded?.keys).toEqual(everywhere);
-    expect(unguarded?.headers).toContain("cf-aig-authorization");
   },
   TIMEOUT,
 );

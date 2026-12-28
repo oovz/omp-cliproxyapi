@@ -248,7 +248,8 @@ test.each<[string, () => void, string]>([
   rejectOnce(change);
   const error = await failure(message.run(KEY));
   expect(error.message).toContain(reason);
-  expect(session.notices).toEqual([error.message]);
+  // For damaged settings the notice also names the path, so the two are not always equal.
+  expect(session.notices).toEqual([expect.stringContaining(reason)]);
   expect(service.arrivals).toEqual([withKey("/team/v1/responses")]);
   expect(other.arrivals).toEqual([]);
 });
@@ -288,8 +289,8 @@ test.each([
   expect(text).not.toContain(KEY);
 });
 
-// Known defect: the parser's message quotes the text it stumbled over. Remove `failing` with the fix.
-test.failing("a models.json in which the key has no quotes is reported without the key", () => {
+// The parser's own message quotes the text it stumbled over.
+test("a models.json in which the key has no quotes is reported without the key", () => {
   profile.write("models.json", `{ "providers": { "cliproxyapi": { "apiKey": ${KEY} } } }`);
   expect(providerConflict()).not.toContain(KEY);
 });

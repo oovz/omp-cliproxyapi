@@ -161,7 +161,7 @@ function readBody(path: string, body: Json, labels: Labels): BodyFacts {
   };
 }
 
-const KEY_HEADERS = ["authorization", "x-api-key", "x-goog-api-key"];
+const KEY_HEADERS = ["authorization", "x-api-key", "x-goog-api-key", "cf-aig-authorization"];
 const KEY_PARAMETERS = ["key", "auth_token"];
 /** Long enough for enumerated values and labels, too short to keep a prompt by accident. */
 const MAX_FACT_LENGTH = 64;

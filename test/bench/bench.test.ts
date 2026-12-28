@@ -401,8 +401,19 @@ test("records hold equality labels and facts, but no keys or content", async () 
   await (await ask(CODEX)).text();
   await (await fetch(`${bench.proxy.url("main")}/v1beta/models?key=${secondary}`)).text();
   await (await send(bench.proxy.url("main"), "/v1/models", rejected)).text();
+  const headers = {
+    "x-api-key": primary,
+    "x-goog-api-key": secondary,
+    "cf-aig-authorization": `Bearer ${rejected}`,
+  };
+  await (await fetch(`${bench.proxy.url("main")}/v1/models`, { headers })).text();
 
-  const [first, second, query] = bench.proxy.requests;
+  const [first, second, query, , other] = bench.proxy.requests;
+  expect(other?.keys).toEqual({
+    "x-api-key": "primary",
+    "x-goog-api-key": "secondary",
+    "cf-aig-authorization": "rejected",
+  });
   expect(first?.body?.instructions).toMatch(/^instructions#\d+$/);
   expect(second?.body?.instructions).toBe(first?.body?.instructions as string);
   expect(bench.upstreams.codex.requests[0]?.body?.instructions).toBe(first?.body?.instructions as string);

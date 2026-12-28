@@ -257,11 +257,43 @@ test("control: an encoded slash inside a name arrives", async () => {
   expect(arrivals).toEqual([{ path: "/team/v1beta/models/team%2Fcoder", keys: headers }]);
 });
 
-// Known gap: a URL keeps `%2f` as part of a name, so the guard sees a path below the root. A reverse proxy
-// that decodes before it picks a service, as nginx does, sees `/team2`. Remove `failing` with the fix.
-for (const dots of ["..%2f", "%2e%2e%2f"]) {
-  test.failing(`dots with an encoded slash are outside the address: ${dots}`, async () => {
-    const headers = { authorization: MINE };
-    await expect(send(inUse(), [`${root}/${dots}team2/models`, { headers }])).rejects.toThrow("outside");
-  });
-}
+// A URL keeps `%2f` as part of a name, so these look like paths below the root. A reverse proxy that decodes
+// before it picks a service, as nginx does, sees `/team2`. Several proxies in a row can decode several times.
+test.each([
+  "..%2f",
+  "%2e%2e%2f",
+  "%2E%2E%2F",
+  "..%5c",
+  "%2e%2e%5C",
+  "v1/..%2f..%2f",
+  "v1%2f..%2f..%2f",
+  "%252e%252e/",
+  "%252e%252e%252f",
+  "..%25252f",
+  "%25%32%65%25%32%65/",
+  ".%2f..%2f",
+  "v1/%2e%2f",
+  "a%2f%252e%252e%255c",
+])("dots that only show up once the path is decoded are outside the address: %s", async (dots) => {
+  const headers = { authorization: MINE };
+  const call = (): Call => [`${root}/${dots}team2/models`, { headers }];
+  const { pathname } = new URL(`${root}/${dots}team2/models`);
+  for (const guarded of [inUse(), guardedFetch(fetch, candidateOnly(root, KEY))]) {
+    expect(await refused(call, "outside", guarded)).toEqual({ path: pathname, keys: headers });
+  }
+});
+
+test.each([
+  "v1beta/models/team%2F..coder",
+  "v1beta/models/team%2Fcoder..%2Fnext",
+  "v1beta/models/...%2Fcoder",
+  "v1beta/models/gemini%2e5",
+  "v1beta/models/100%25%2Fcoder",
+  "v1beta/models/%zz%2Fcoder",
+  "v1beta/models/%E6%A8%A1%2Fcoder",
+  "v1/models?a=..%2f..%2f",
+])("control: an encoded name without dot segments arrives: %s", async (path) => {
+  const headers = { authorization: MINE };
+  const arrivals = await send(inUse(), [`${root}/${path}`, { headers }]);
+  expect(arrivals).toEqual([{ path: `/team/${path}`, keys: headers }]);
+});

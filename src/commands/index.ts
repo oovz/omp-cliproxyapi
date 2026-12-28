@@ -20,7 +20,7 @@ async function run(input: string, ctx: ExtensionCommandContext): Promise<void> {
   try {
     if (!name) return say(ctx, await overview(ctx), "info");
     const subcommand = SUBCOMMANDS.find((candidate) => candidate.name === name);
-    if (!subcommand) throw new Refusal(commandText.unknown(name, usages()));
+    if (!subcommand) throw new Refusal(commandText.unknown(usages()));
     await subcommand.run(args, ctx);
   } catch (error) {
     if (!(error instanceof Refusal)) throw error;
