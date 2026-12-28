@@ -12,7 +12,8 @@ export class MessageReader {
   #pending = Buffer.alloc(0);
   #parts: Buffer[] = [];
 
-  constructor(readonly onMessage: (text: string) => void) {}
+  /** `rest` is the number of bytes pushed so far that follow the message. */
+  constructor(readonly onMessage: (text: string, rest: number) => void) {}
 
   push(chunk: Buffer): void {
     this.#pending = Buffer.concat([this.#pending, chunk]);
@@ -45,7 +46,8 @@ export class MessageReader {
     if (mask)
       for (const [index, byte] of payload.entries()) payload[index] = byte ^ mask.readUInt8(index % 4);
     this.#parts.push(payload);
-    if (first & 0x80) this.onMessage(Buffer.concat(this.#parts.splice(0)).toString("utf8"));
+    if (first & 0x80)
+      this.onMessage(Buffer.concat(this.#parts.splice(0)).toString("utf8"), this.#pending.length);
     return true;
   }
 }
