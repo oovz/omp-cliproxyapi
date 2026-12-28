@@ -2,67 +2,41 @@ import { Database } from "bun:sqlite";
 import { expect } from "bun:test";
 import { join } from "node:path";
 import { selfSigned } from "../bench/certificate.ts";
-import { type Bench, type BenchOptions, type Channel, startBench } from "../bench/index.ts";
-import type { ProxyRecord } from "../bench/proxy.ts";
+import { type Bench, type BenchOptions, startBench } from "../bench/index.ts";
 import type { IncomingCall, Reply } from "../bench/upstream.ts";
-import type { OmpProfile, RpcTurn } from "../drivers/index.ts";
+import type { OmpProfile } from "../drivers/index.ts";
+import { FIRST_WORKER_AT, SubagentTeam, subagentOf } from "../drivers/subagents.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
-import { activeLogins, CONFIG, notices, ompLogin, signIn } from "./support.ts";
+import {
+  FOUND,
+  isSearch,
+  modelOf,
+  ONLY_CONFIGURED,
+  PAGE,
+  result,
+  SEARCH_CALL,
+  SEARCH_CHANNELS,
+  SEARCHES,
+  searchOnce,
+} from "./searches.ts";
+import { activeLogins, CONFIG, formats, notices, ompLogin, signIn } from "./support.ts";
 
-/** OMP lets only models search whose names it knows, so these cannot be called anything. */
-const SEARCHES = [
-  {
-    name: "Responses",
-    channel: { kind: "codex", models: [{ name: "gpt-5.5", alias: "team/gpt-5.5" }] },
-    path: "/v1/responses",
-    key: "authorization",
-    tool: "web_search",
-  },
-  {
-    name: "Messages",
-    channel: { kind: "claude", models: [{ name: "claude-sonnet-5-5", alias: "team/claude-sonnet-5-5" }] },
-    path: "/v1/messages?beta=true",
-    key: "authorization",
-    tool: "web_search_20250305",
-  },
-  {
-    name: "Gemini",
-    channel: { kind: "gemini", models: [{ name: "gemini-3-pro", alias: "team/gemini-3-pro" }] },
-    path: "/v1beta/models/team/gemini-3-pro:streamGenerateContent?alt=sse",
-    key: "x-goog-api-key",
-    tool: "googleSearch",
-  },
-] as const satisfies { name: string; channel: Channel; path: string; key: string; tool: string }[];
-type Search = (typeof SEARCHES)[number];
+/** OMP decides after a turn whether to send anything else. It would arrive within this time. */
+const SETTLE_MS = 1_500;
 
-const MODELS = SEARCHES.map(({ channel }) => channel.models[0].alias);
-const modelOf = ({ channel }: Search) => channel.models[0].alias;
-const PAGE = { title: "A page", url: "https://page.example/found" };
-const FOUND = "The page says so";
-
-/** OMP otherwise asks services on the internet first, which need no key and never see CLIProxyAPI. */
-const ONLY_CONFIGURED = { "providers.webKeyless": false };
-
-const HOSTED = new Set<string | undefined>(SEARCHES.map(({ tool }) => tool));
-/** Only a search asks for the search of the service. A conversation declares a function of the same name. */
-const isSearch = ({ body }: Pick<ProxyRecord, "body">) => body?.tools.some(({ type }) => HOSTED.has(type));
+const MODELS = SEARCHES.map(modelOf);
 const searches = (bench: Bench) => bench.proxy.requests.filter(isSearch);
 
-/** The model of the conversation calls OMP's search once, and `answer` is what the search itself gets. */
-function searchOnce(bench: Bench, answer: Reply = { text: FOUND, search: PAGE }) {
-  let called = false;
-  const respond = ({ record }: IncomingCall): Reply => {
-    if (isSearch(record)) return answer;
-    if (called) return {};
-    called = true;
-    return { tools: [{ name: "web_search", arguments: { query: "anything" } }] };
-  };
-  for (const upstream of Object.values(bench.upstreams)) upstream.respond(respond);
-}
-
 async function start(s: Scenario, settings: Record<string, unknown> = {}, ports?: BenchOptions["ports"]) {
-  const channels = SEARCHES.map(({ channel }) => channel as Channel);
-  const bench = await s.use(startBench({ channels, ports }));
+  const bench = await s.use(
+    startBench({
+      ...{ channels: SEARCH_CHANNELS, ports },
+      probe: ({ body }) => ({
+        agent: subagentOf(body) ?? null,
+        found: (JSON.stringify(body) ?? "").includes(PAGE.url),
+      }),
+    }),
+  );
   const omp = await s.omp({ settings: { ...ONLY_CONFIGURED, "retry.enabled": false, ...settings } });
   await omp.writeAgentFile(CONFIG, JSON.stringify({ routeByModelFamily: true }));
   return { bench, omp };
@@ -70,14 +44,6 @@ async function start(s: Scenario, settings: Record<string, unknown> = {}, ports?
 
 const talk = (omp: OmpProfile, model: string, env?: Record<string, string>) =>
   omp.rpc({ args: ["--model", model], env });
-
-/** What the search gave back to the model of the conversation. */
-function result({ frames }: RpcTurn): string {
-  const ends = frames.filter(({ type }) => type === "tool_execution_end");
-  expect(ends).toMatchObject([{ toolName: "web_search" }]);
-  const { content = [] } = (ends[0]?.result ?? {}) as { content?: { text: string }[] };
-  return content.map(({ text }) => text).join("");
-}
 
 for (const search of SEARCHES) {
   scenario("A1", `${search.name}: a search uses the address and key of the connection`, async (s) => {
@@ -101,6 +67,66 @@ for (const search of SEARCHES) {
     expect(bench.upstreams[search.channel.kind].requests.map(isSearch)).toEqual([false, true, false]);
   });
 }
+
+/** Subagents on the main thread and on a worker thread, whose first reply is a search. `answer` is what it gets. */
+async function startSearchingTeam(s: Scenario, answer: Reply) {
+  const { bench, omp } = await start(s);
+  await signIn(omp, bench, "team");
+  bench.reset();
+  // OMP sends the tools of a subagent on a worker thread through its own channel, with grammars and all.
+  const tools = ["read", "edit", "web_search"];
+  const team = await SubagentTeam.install(omp, { count: FIRST_WORKER_AT, tools });
+  const respond = (call: IncomingCall): Reply =>
+    isSearch(call.record)
+      ? answer
+      : (team.reply(call, (_name, turn) => (turn === 1 ? { tools: [SEARCH_CALL] } : { text: "Done" })) ?? {});
+  bench.upstreams.codex.respond(respond);
+  const rpc = await s.use(talk(omp, `cliproxyapi/${MODELS[0]}`));
+  return { bench, team, rpc };
+}
+
+scenario("A1", "subagents on both kinds of threads search with the connection", async (s) => {
+  const { bench, team, rpc } = await startSearchingTeam(s, { text: FOUND, search: PAGE });
+  const turn = await rpc.prompt(team.prompt, { timeout: 90_000 });
+  expect(turn).toMatchObject({ status: "completed", text: "OK" });
+  expect(notices(turn.frames)).toEqual([]);
+  const threads = (await team.placements()).map(({ thread }) => thread);
+  expect(new Set(threads)).toEqual(new Set(["main", "worker"]));
+
+  const [{ path }] = SEARCHES;
+  const common = { port: "team", path: `/team/v1${path}`, client: { status: 200 } };
+  for (const request of bench.proxy.requests) {
+    expect(request).toMatchObject(common);
+    expect(request.keys).toEqual({ authorization: "primary" });
+  }
+  expect(searches(bench)).toHaveLength(team.names.length);
+  for (const name of team.names) {
+    const own = bench.proxy.requests.filter(({ probe }) => probe.agent === name);
+    // The second request brings the page that the search found.
+    expect([name, own.map(({ probe }) => probe.found)]).toEqual([name, [false, true]]);
+    expect(own.map(formats)).toEqual(Array(2).fill({ edit: "custom", read: "function" }));
+  }
+  // Two requests of the main model, two and a search of each subagent.
+  expect(bench.proxy.requests).toHaveLength(2 + 3 * team.names.length);
+});
+
+scenario("A1", "cancelling ends the searches of subagents on both kinds of threads", async (s) => {
+  const { bench, team, rpc } = await startSearchingTeam(s, { delay: new Promise(() => {}) });
+  const { requests } = bench.upstreams.codex;
+  const turn = rpc.prompt(team.prompt, { timeout: 90_000 });
+  while (requests.filter(isSearch).length < team.names.length) await Bun.sleep(20);
+  await rpc.request({ type: "abort" });
+  expect((await turn).status).toBe("aborted");
+  const threads = (await team.placements()).map(({ thread }) => thread);
+  expect(new Set(threads)).toEqual(new Set(["main", "worker"]));
+
+  // The connections are really gone, and nothing is sent again.
+  await Bun.sleep(SETTLE_MS);
+  expect(requests.filter(isSearch).map(({ outcome }) => outcome)).toEqual(
+    team.names.map(() => "caller-closed"),
+  );
+  expect(requests).toHaveLength(1 + 2 * team.names.length);
+});
 
 scenario("A1", "a connection that is no longer confirmed stops the search", async (s) => {
   const { bench, omp } = await start(s);
