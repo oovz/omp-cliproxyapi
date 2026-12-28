@@ -7,6 +7,8 @@ export const requestText = {
     "The current CLIProxyAPI model list does not contain this model, so nothing was sent. Run /cpa refresh, or choose another model with /model.",
   otherProtocol:
     'The current CLIProxyAPI model list gives this model another protocol, so nothing was sent. Run /cpa refresh, then choose the model again with /model. If "modelOverrides" in the OMP model settings contains "api", remove it.',
+  modelReplaced:
+    'The OMP model settings replace the ID of this model, so nothing was sent. Remove "model" from "extraBody" in "modelOverrides", then restart OMP.',
 
   noWebSearch:
     "This version of omp-cliproxyapi cannot search the web through CLIProxyAPI, so nothing was sent to it. Choose another search service in the OMP settings.",
