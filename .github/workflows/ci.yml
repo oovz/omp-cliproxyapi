@@ -1,3 +1,5 @@
+# Every `uses:` below names a version, and `actions.lock` pins it to a commit. GitHub runs exactly that commit
+# and refuses a workflow whose actions are not all in that file.
 name: CI
 
 on:
@@ -18,10 +20,13 @@ on:
 permissions:
   contents: read
 
+# A newer run of a branch replaces an older one of the same kind. On main each run is a group of its own,
+# so every commit there keeps its result.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.package_run }}
-  # Every commit on main keeps its own result.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name }}-${{ inputs.package_run }}-${{
+    github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   package:
