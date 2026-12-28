@@ -235,8 +235,9 @@ for (const withOther of [false, true]) {
     let asked = 0;
     const searxng = Bun.serve({
       ...{ hostname: "127.0.0.1", port: 0 },
-      fetch() {
-        asked += 1;
+      fetch({ url }) {
+        // OMP also looks for model servers of other programs on some ports, and this could be one of them.
+        if (new URL(url).pathname === "/search") asked += 1;
         return Response.json({ results: [elsewhere] });
       },
     });

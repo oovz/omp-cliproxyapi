@@ -1,5 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { createServer } from "node:http";
+import { createServer as createTlsServer } from "node:https";
+import type { AddressInfo } from "node:net";
+import { selfSigned } from "./certificate.ts";
 import { deltaText, json, readStream, send } from "./client.ts";
+import { listen } from "./http.ts";
 import { type Bench, DEFAULT_CHANNELS, startBench } from "./index.ts";
 import { ENHANCED_CATALOG, type MessageCut, OWNERSHIP_CATALOG } from "./proxy.ts";
 import { REASONING_STATE } from "./upstream.ts";
@@ -640,6 +645,27 @@ describe("observing proxy", () => {
     expect(() => bench.proxy.inject({ cut: "after-headers", respond: {} })).toThrow();
   });
 });
+
+test.each(["http", "https"])(
+  "an %s listener gives back a port on which OMP looks for others",
+  async (scheme) => {
+    const tls = selfSigned();
+    const server = scheme === "http" ? createServer() : createTlsServer(tls);
+    server.on("request", (_request, response) => response.end("arrived"));
+    // The system decides about the port, so the first answer is replaced.
+    const address = server.address.bind(server);
+    let asked = 0;
+    server.address = () => {
+      asked += 1;
+      const real = address() as AddressInfo;
+      return asked === 1 ? { ...real, port: 11434 } : real;
+    };
+    await using listener = await listen(server);
+    expect(listener.port).not.toBe(11434);
+    const url = `${scheme}://127.0.0.1:${listener.port}`;
+    expect(await (await fetch(url, { tls: { ca: tls.cert } })).text()).toBe("arrived");
+  },
+);
 
 test("records hold equality labels and facts, but no keys or content", async () => {
   const { primary, secondary, rejected } = bench.keys;
