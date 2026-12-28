@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { selfSigned } from "../bench/certificate.ts";
 import { type Bench, startBench } from "../bench/index.ts";
 import { ENHANCED_CATALOG } from "../bench/proxy.ts";
+import { copyExtension, temporaryDirectory } from "../drivers/fixtures.ts";
 import type { OmpProfile, TuiSession } from "../drivers/index.ts";
 import { scenario } from "../runner/scenario.ts";
 import { CONFIG, ompLogin, SNAPSHOT, wrapped } from "./support.ts";
@@ -90,6 +91,45 @@ scenario("C1", "a pasted address with /v1", async (s) => {
 
 const savedAddress = async (omp: OmpProfile) => JSON.parse((await omp.readAgentFile(CONFIG)) ?? "{}").baseUrl;
 
+scenario("C1", "a second copy of the extension changes nothing", async (s) => {
+  const bench = await s.use(startBench());
+  const root = bench.proxy.url("main");
+  const directory = await s.use(temporaryDirectory());
+  const copy = join(await copyExtension(directory.path, {}), "src/index.ts");
+  const omp = await s.omp();
+  const both = { args: ["--extension", copy] };
+
+  await using tui = await omp.tui(both);
+  await answerLogin(tui, bench.keys.primary, root);
+  await expectSignedIn(omp, tui, bench, root);
+
+  // Without a cached list OMP refreshes as soon as it starts, sometimes twice at the same time.
+  await omp.forgetModels();
+  bench.reset();
+  await using _again = await omp.tui(both);
+  while (bench.proxy.requests.length === 0) await Bun.sleep(20);
+  await Bun.sleep(1_000);
+  expect(bench.proxy.requests).toHaveLength(1);
+
+  await using rpc = await omp.rpc(both);
+  const { commands } = await rpc.request<{ commands: { name: string }[] }>({
+    type: "get_available_commands",
+  });
+  expect(commands.filter(({ name }) => name === "cpa")).toHaveLength(1);
+  const { providers } = await rpc.request<{ providers: { id: string }[] }>({ type: "get_login_providers" });
+  expect(providers.filter(({ id }) => id === "cliproxyapi")).toHaveLength(1);
+  expect(bench.proxy.requests).toHaveLength(1);
+
+  // Control: the copy works by itself, so above there really were two.
+  const alone = await s.omp({ extension: false });
+  await alone.addOtherModel();
+  await using single = await alone.rpc(both);
+  const { frames } = await single.prompt("/cpa");
+  expect(frames.find(({ method }) => method === "notify")?.message).toStartWith(
+    "CLIProxyAPI is not connected.",
+  );
+});
+
 scenario("C2", "every way to write the address of a mounted service", async (s) => {
   const ports = [
     { name: "team", mount: "/team" },
@@ -103,7 +143,8 @@ scenario("C2", "every way to write the address of a mounted service", async (s) 
     ["team", "/v1/", [200]],
     // Here `/v1` belongs to the mount, so the address without it is tried first and fails.
     ["deep", "", [404, 200]],
-    ["deep", "//", [404, 200]],
+    // The address in use is not new, so it is taken as it is.
+    ["deep", "//", [200]],
   ] as const) {
     bench.reset();
     const root = bench.proxy.url(port);
@@ -248,4 +289,22 @@ scenario("C2", "cancelling at any point keeps what was saved before", async (s) 
   await tui.submit("/cpa url");
   await tui.waitFor(`Address: ${root}`);
   expect(tui.screen()).toContain("CLIProxyAPI is connected.");
+});
+
+scenario("C2", "a model list that cannot be saved is reported although OMP reports success", async (s) => {
+  const bench = await s.use(startBench());
+  const root = bench.proxy.url("main");
+  const omp = await s.omp();
+  // A directory of this name cannot be replaced by a file.
+  await omp.writeAgentFile(`${SNAPSHOT}/file`, "");
+  const report = `Connected to ${root}, but the model list was not updated. Run /cpa refresh.`;
+
+  const outside = await ompLogin(omp, root, bench.keys.primary);
+  expect(outside.exitCode).toBe(0);
+  expect(outside.output).toMatch(wrapped(report));
+
+  await using tui = await omp.tui();
+  await answerLogin(tui, bench.keys.primary, root);
+  await tui.waitFor(wrapped(report));
+  await tui.waitFor("Successfully logged in");
 });

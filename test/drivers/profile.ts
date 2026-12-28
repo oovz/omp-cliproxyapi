@@ -196,9 +196,7 @@ export class OmpProfile implements AsyncDisposable {
   /** Delete OMP's cached model lists, so that the next start asks every provider again. */
   async forgetModels(): Promise<void> {
     for (const suffix of ["", "-wal", "-shm"]) {
-      // OMP's background service keeps the file open for a moment after the last session.
-      const path = join(this.agentDir, `models.db${suffix}`);
-      await rm(path, { force: true, maxRetries: 50, retryDelay: 100 });
+      await removeWhenReleased(join(this.agentDir, `models.db${suffix}`));
     }
   }
 
@@ -216,17 +214,7 @@ export class OmpProfile implements AsyncDisposable {
   /** Stop every session of this profile and delete its files. */
   async [Symbol.asyncDispose](): Promise<void> {
     await Promise.all(this.#sessions.map((session) => session[Symbol.asyncDispose]()));
-    // OMP's background service ends shortly after the last session. On Windows its open files block the deletion.
-    const deadline = Date.now() + 20_000;
-    while (true) {
-      try {
-        await rm(this.root, { recursive: true, force: true });
-        return;
-      } catch (error) {
-        if (Date.now() > deadline) throw error;
-        await Bun.sleep(100);
-      }
-    }
+    await removeWhenReleased(this.root);
   }
 
   async #prepare(settings: Record<string, unknown>): Promise<void> {
@@ -254,6 +242,22 @@ export class OmpProfile implements AsyncDisposable {
   #own<T extends AsyncDisposable>(session: T): T {
     this.#sessions.push(session);
     return session;
+  }
+}
+
+/**
+ * Delete a file or directory of a profile. OMP's background service ends shortly after the last session,
+ * and on Windows its open files block the deletion until then.
+ */
+async function removeWhenReleased(path: string): Promise<void> {
+  const deadline = Date.now() + 20_000;
+  while (true) {
+    try {
+      return await rm(path, { recursive: true, force: true });
+    } catch (error) {
+      if (Date.now() > deadline) throw error;
+      await Bun.sleep(100);
+    }
   }
 }
 
