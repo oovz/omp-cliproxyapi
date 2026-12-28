@@ -21,12 +21,15 @@ export const responses: Protocol = {
       const off = options.disableReasoning || options.forceReasoningOff;
       return resolveWireModelId(model, off ? undefined : (options.reasoning as Effort | undefined));
     },
-    stream({ model, context, options, modelId }) {
+    stream({ model, context, options, modelId, row }) {
       return streamOpenAIResponses(
         {
           ...(model as Model<"openai-responses">),
           // The adapter does not choose between merged models itself.
           requestModelId: modelId,
+          // Despite its name, this decides the format of every tool that has a grammar, and of its calls in
+          // the history. Explicit in both directions, so that only the current model list counts.
+          applyPatchToolType: row.grammarTools ? "freeform" : undefined,
         },
         context,
         {
