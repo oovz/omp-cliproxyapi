@@ -251,6 +251,25 @@ test("during a reply the change waits until OMP does not continue it any more", 
   expect(session.selected).toEqual(["a"]);
 });
 
+test("a session that only waits for its background work takes over a change at once", async () => {
+  const { cpa, modelRegistry, model, refreshByOmp } = await connected();
+  const session = openSession(modelRegistry, { model: model("a") });
+  await session.emit("session_start");
+  await session.emit("agent_start");
+  await session.emit("agent_end", { willContinue: true, awaitingAsyncWork: true });
+  cpa.answer = () => list({ a: { context_window: 1000 } });
+  await refreshByOmp();
+  expect(session.selected).toEqual(["a"]);
+
+  // The work is done, and its result starts the next part of the reply.
+  await session.emit("agent_start");
+  cpa.answer = () => list({ a: { context_window: 2000 } });
+  await refreshByOmp();
+  expect(session.selected).toEqual(["a"]);
+  await session.emit("agent_end");
+  expect(session.selected).toEqual(["a", "a"]);
+});
+
 test("a reply that ends because the user leaves the conversation does not block later changes", async () => {
   const { cpa, modelRegistry, model, refreshByOmp } = await connected();
   const session = openSession(modelRegistry, { model: model("a") });

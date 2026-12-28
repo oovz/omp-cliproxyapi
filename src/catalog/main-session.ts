@@ -51,9 +51,10 @@ export function watchModels(pi: ExtensionAPI): void {
   pi.on("session_shutdown", () => stop());
 
   pi.on("agent_start", () => current?.replyStarted());
-  pi.on("agent_end", async ({ willContinue }) => {
-    // The reply only pauses.
-    if (willContinue) return;
+  pi.on("agent_end", async ({ willContinue, awaitingAsyncWork }) => {
+    // The reply only pauses. While it waits for background work, such as a subagent, that can take long and
+    // the user can send messages, so this counts as its end.
+    if (willContinue && !awaitingAsyncWork) return;
     current?.replyEnded();
     await current?.catchUp();
   });
