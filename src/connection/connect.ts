@@ -1,11 +1,13 @@
+import { prepareRefresh, type RefreshReport } from "../catalog/refresh.ts";
 import { type Catalogs, fetchCatalogs, isKeyRejection, isNotFound } from "../catalog/request.ts";
 import { candidateOnly } from "../http/guarded-fetch.ts";
 import { PROVIDER_ID } from "../identity.ts";
-import { createBinding } from "../profile/binding.ts";
+import { announced } from "../notices.ts";
+import { createBinding, revokeBinding } from "../profile/binding.ts";
 import { type Config, readConfig, updateConfig } from "../profile/config.ts";
 import { withProfileLock } from "../profile/files.ts";
 import { providerConflict } from "../profile/models-file.ts";
-import { Refusal } from "../refusal.ts";
+import { explain, Refusal } from "../refusal.ts";
 import { connectionText } from "../text/connection.ts";
 import { type AuthStorage, type Connection, routingMode, usesRuntimeKey } from "./current.ts";
 
@@ -19,6 +21,8 @@ export interface Proposal {
   /** Where OMP keeps the key. */
   storage: AuthStorage;
   signal?: AbortSignal;
+  /** With it, the refresh that follows uses the catalogs of the verification and reports here. */
+  report?: RefreshReport;
 }
 
 /** Check, before asking the user anything, that a new connection could be used. Throws a Refusal. */
@@ -35,7 +39,7 @@ export function beginConnecting(storage: AuthStorage): Config {
  */
 export async function connect(proposal: Proposal): Promise<{ connection: Connection; catalogs: Catalogs }> {
   const { root, catalogs } = await verify(proposal);
-  return { connection: await save(proposal, root), catalogs };
+  return { connection: await save(proposal, root, catalogs), catalogs };
 }
 
 async function verify({ from, candidates, key, signal }: Proposal) {
@@ -54,7 +58,11 @@ async function verify({ from, candidates, key, signal }: Proposal) {
   throw errors.find((error) => !isNotFound(error)) ?? errors[0];
 }
 
-function save({ from, key, storage, signal }: Proposal, root: string): Promise<Connection> {
+function save(
+  { from, key, storage, signal, report }: Proposal,
+  root: string,
+  catalogs: Catalogs,
+): Promise<Connection> {
   return withProfileLock(async () => {
     const now = readConfig();
     if (!Bun.deepEquals(now.binding, from.binding) || now.routeByModelFamily !== from.routeByModelFamily) {
@@ -63,6 +71,8 @@ function save({ from, key, storage, signal }: Proposal, root: string): Promise<C
     // Escape after the last question only aborts the signal. OMP would still save what a login returns.
     signal?.throwIfAborted();
     const binding = createBinding(root, key);
+    const connection = { root, digest: binding.digest, mode: routingMode(now) };
+    const withdraw = report && prepareRefresh(connection, catalogs, report);
     let restore: (() => Promise<void>) | undefined;
     try {
       // This order is safe if the process ends in between: the old key then does not match the new binding.
@@ -71,10 +81,19 @@ function save({ from, key, storage, signal }: Proposal, root: string): Promise<C
       // Replaces every saved login of the provider. OMP alone would add a row and later pick one of them.
       await storage.credentials.set(PROVIDER_ID, { type: "api_key", key, source: "login" });
     } catch (error) {
-      await restore?.();
+      withdraw?.();
+      // OMP can still have the same key as before, which would fit settings that could not be taken back.
+      revokeBinding(binding);
+      try {
+        await restore?.();
+      } catch (undoError) {
+        const refusal = new Refusal(connectionText.notRestored(explain(error), explain(undoError)));
+        // After Escape OMP does not show the error of a sign-in.
+        throw signal?.aborted ? announced(refusal) : refusal;
+      }
       signal?.throwIfAborted();
-      throw new Refusal(connectionText.notSaved(error instanceof Error ? error.message : String(error)));
+      throw new Refusal(connectionText.notSaved(explain(error)));
     }
-    return { root, digest: binding.digest, mode: routingMode(now) };
+    return connection;
   }, signal);
 }

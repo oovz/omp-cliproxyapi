@@ -23,6 +23,8 @@ export const connectionText = {
   // Saving
   changedMeanwhile: "The connection or its settings changed while this one was being checked. Try again.",
   notSaved: (reason: string) => `The connection could not be saved. The previous one is unchanged. ${reason}`,
+  notRestored: (reason: string, undoReason: string) =>
+    `The connection could not be changed, and the previous settings could not be put back. CLIProxyAPI is stopped, so nothing is sent. To reconnect, run /login and enter the address and the API key again.\nCause: ${reason}\nCause of the failed undo: ${undoReason}`,
   connected: (address: string, models: number) =>
     models === 0
       ? `Connected to ${address}, but it offers no models.`

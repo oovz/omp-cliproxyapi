@@ -24,7 +24,7 @@ async function run(input: string, ctx: ExtensionCommandContext): Promise<void> {
     await subcommand.run(args, ctx);
   } catch (error) {
     if (!(error instanceof Refusal)) throw error;
-    say(ctx, error.message, "error");
+    say(ctx, error.notice, "error");
   }
 }
 

@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
+import { basename } from "node:path";
 import { parseAddress } from "../connection/address.ts";
 import { Refusal } from "../refusal.ts";
 import { profileText } from "../text/profile.ts";
-import type { Binding } from "./binding.ts";
+import { type Binding, isBinding } from "./binding.ts";
 import { profileFile, replaceFile } from "./files.ts";
 
 export interface Config {
@@ -42,7 +43,7 @@ function readText(): string | undefined {
     return readFileSync(profileFile.config(), "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw damaged(String(error));
+    throw damaged(profileText.unreadable, profileText.unreadableBecause(String(error)));
   }
 }
 
@@ -67,9 +68,11 @@ function root(value: unknown): string {
   throw damaged(profileText.badField("baseUrl"));
 }
 
-function isBinding(value: unknown): value is Binding {
-  const { salt, digest } = (value ?? {}) as Partial<Binding>;
-  return typeof salt === "string" && typeof digest === "string";
+/** `detail` is the reason for the user. It may contain text that the error must not. */
+function damaged(reason: string, detail = reason): Refusal {
+  const path = profileFile.config();
+  return new Refusal(
+    profileText.damagedConfig(profileText.inAgentDirectory(basename(path)), reason),
+    profileText.damagedConfig(path, detail),
+  );
 }
-
-const damaged = (reason: string) => new Refusal(profileText.damagedConfig(profileFile.config(), reason));

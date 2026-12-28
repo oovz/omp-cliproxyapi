@@ -3,6 +3,7 @@ import { classify as classifyError, retriable } from "@oh-my-pi/pi-ai/error";
 import { discoverModels, prepareRefresh, type RefreshResult } from "../../src/catalog/refresh.ts";
 import { beginConnecting, connect } from "../../src/connection/connect.ts";
 import { requireConnection } from "../../src/connection/current.ts";
+import { createBinding } from "../../src/profile/binding.ts";
 import { updateConfig } from "../../src/profile/config.ts";
 import { connectionText } from "../../src/text/connection.ts";
 import { requestText } from "../../src/text/request.ts";
@@ -89,7 +90,7 @@ test("cancelling while the address is being checked saves nothing", async () => 
   expect(profile.read(CONFIG)).toBeUndefined();
 });
 
-test.each([{ routeByModelFamily: true }, { binding: { salt: "a", digest: "b" } }])(
+test.each([{ routeByModelFamily: true }, { binding: createBinding("http://elsewhere", OTHER_KEY) }])(
   "a change by someone else during the check wins: %j",
   async (change) => {
     await using cpa = serve(async () => {
@@ -208,6 +209,31 @@ test("a late answer for an old connection changes nothing and never returns its 
   release.resolve();
   expect((await late).map(({ id }) => id)).toEqual(["current"]);
   expect(profile.read(SNAPSHOT)).toBe(published);
+});
+
+test("a list of another process with the same time is not taken for the own one", async () => {
+  const asked = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let hold = false;
+  await using old = serve(async () => {
+    if (hold) {
+      asked.resolve();
+      await release.promise;
+    }
+    return catalog("old");
+  });
+  await using current = serve(() => catalog("own"));
+  await signIn(old.url);
+  hold = true;
+  const late = discoverModels(KEY);
+  await asked.promise;
+
+  await signIn(current.url, OTHER_KEY);
+  await discoverModels(OTHER_KEY);
+  const { rows, ...own } = profile.json(SNAPSHOT);
+  profile.write(SNAPSHOT, { ...own, rows: { foreign: rows.own } });
+  release.resolve();
+  await expect(late).rejects.toThrow("discarded");
 });
 
 test("a late answer is an error if this process has published nothing newer", async () => {

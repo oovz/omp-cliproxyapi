@@ -1,5 +1,6 @@
 import type { FetchImpl } from "@oh-my-pi/pi-ai/types";
 import { classify, type Outcome } from "../http/outcomes.ts";
+import { watchBody } from "../http/watch-body.ts";
 import { announced, notify } from "../notices.ts";
 import { requestText } from "../text/request.ts";
 
@@ -9,8 +10,9 @@ const EXPLANATIONS: Partial<Record<Outcome, string>> = {
 };
 
 /**
- * Tell the user what an inference request ran into. It only looks: every answer goes to OMP's adapter as it
- * is, because OMP decides from status, text and headers whether to wait, repeat or use a fallback model.
+ * Tell the user what an inference request ran into. It only looks: every answer goes to OMP's adapter at once
+ * and as it is, because OMP decides from status, text and headers whether to wait, repeat or use a fallback
+ * model.
  */
 export function observedFetch(fetch: FetchImpl): FetchImpl {
   return async (input, init) => {
@@ -20,11 +22,11 @@ export function observedFetch(fetch: FetchImpl): FetchImpl {
     } catch (error) {
       throw announced(error);
     }
-    if (!response.ok) {
-      const outcome = classify({ status: response.status, body: await response.clone().text() });
-      const explanation = EXPLANATIONS[outcome];
+    if (response.ok) return response;
+    const { status } = response;
+    return watchBody(response, (body) => {
+      const explanation = EXPLANATIONS[classify({ status, body })];
       if (explanation) notify(explanation);
-    }
-    return response;
+    });
   };
 }

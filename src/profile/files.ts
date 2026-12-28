@@ -25,7 +25,8 @@ export async function replaceFile(path: string, content: string): Promise<void> 
     await writeFile(temporary, content, { mode: 0o600 });
     await renameOver(temporary, path);
   } catch (error) {
-    await rm(temporary, { force: true });
+    // The first error is the one that matters.
+    await rm(temporary, { force: true }).catch(() => {});
     throw error;
   }
 }
