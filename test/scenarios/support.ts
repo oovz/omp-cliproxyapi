@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import type { Bench } from "../bench/index.ts";
-import type { OmpProfile, RpcFrame } from "../drivers/index.ts";
+import type { OmpProfile, RpcFrame, RpcSession } from "../drivers/index.ts";
 
 /** Files of the extension in the agent directory. */
 export const CONFIG = "omp-cliproxyapi.json";
@@ -117,3 +117,13 @@ export function toolsRun(frames: RpcFrame[]): string[] {
 /** What the user was told while OMP wrote these frames. */
 export const notices = (frames: RpcFrame[]): string[] =>
   frames.filter(({ method }) => method === "notify").map(({ message }) => String(message));
+
+/** Run a command of the extension and return what it told the user. */
+export const command = async (rpc: RpcSession, text: string) => notices((await rpc.prompt(text)).frames);
+
+/** Change the address to that of the port `team`, and the key to the second one. */
+export async function moveToTeam(rpc: RpcSession, bench: Bench) {
+  rpc.onDialog(WHICH_KEY, { value: NEW });
+  rpc.onDialog(KEY_QUESTION, { value: bench.keys.secondary });
+  return command(rpc, `/cpa url ${bench.proxy.url("team")}`);
+}

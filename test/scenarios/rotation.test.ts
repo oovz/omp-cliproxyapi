@@ -3,13 +3,15 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { type Bench, startBench } from "../bench/index.ts";
 import { ENHANCED_CATALOG, OWNERSHIP_CATALOG } from "../bench/proxy.ts";
-import type { OmpProfile, RpcSession, TuiSession } from "../drivers/index.ts";
+import type { OmpProfile, TuiSession } from "../drivers/index.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
 import {
   activeLogins,
   CONFIG,
+  command,
   KEEP,
   KEY_QUESTION,
+  moveToTeam,
   NEW,
   notices,
   SNAPSHOT,
@@ -232,8 +234,6 @@ scenario("C5", "the question about the saved key shows the whole address, howeve
   expect(bench.proxy.requests).toEqual([]);
 });
 
-const command = async (rpc: RpcSession, text: string) => notices((await rpc.prompt(text)).frames);
-
 /** Which questions a command asked, and whether the answer was hidden. */
 const questions = (frames: { [field: string]: unknown }[]) =>
   frames
@@ -329,13 +329,6 @@ async function twoProcesses(s: Scenario, bench: Bench, omp: OmpProfile) {
   expect(destinations(bench)).toEqual(["main:primary"]);
   bench.reset();
   return [first, second] as const;
-}
-
-/** Change the address and the key in one of the processes. */
-async function moveToTeam(rpc: RpcSession, bench: Bench) {
-  rpc.onDialog(WHICH_KEY, { value: NEW });
-  rpc.onDialog(KEY_QUESTION, { value: bench.keys.secondary });
-  return command(rpc, `/cpa url ${bench.proxy.url("team")}`);
 }
 
 const FAMILY = { routeByModelFamily: true };
