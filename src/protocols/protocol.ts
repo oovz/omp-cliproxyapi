@@ -15,6 +15,11 @@ export type Level = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 /** Everything the extension knows about one client protocol. Each protocol has its own file. */
 export interface Protocol {
   api: "openai-responses" | "openai-completions" | "anthropic-messages" | "google-generative-ai";
+  /**
+   * With routing by owner, models of exactly these owners use this protocol, as CLIProxyAPI spells them.
+   * Every other owner stays with the default protocol.
+   */
+  owners: readonly string[];
   thinking: {
     /** How OMP writes the level into the request. */
     mode: NonNullable<ProviderModelConfig["thinking"]>["mode"];
@@ -36,7 +41,8 @@ export interface Sending {
   basePath: "/v1" | "/v1beta";
   /**
    * The model ID that `stream` will send. It can differ from `model.id`, because OMP merges some pairs of
-   * models into one and picks the real one by reasoning level.
+   * models into one and picks the real one by reasoning level. Throws a Refusal if the user's settings would
+   * send another one.
    */
   modelId(model: Model<Api>, options: StreamOptions): string;
   /** Hand the request to OMP's own adapter, with whatever this protocol needs in addition. */

@@ -11,7 +11,10 @@ import { FIRST_WORKER_AT, SubagentTeam } from "./subagents.ts";
 
 const TIMEOUT = 180_000;
 const MODEL = "acme/coder";
+/** Uses Chat Completions while routing by owner is on. */
+const CHAT_MODEL = "acme/writer";
 const POST = { method: "POST", path: "/v1/responses" };
+const BY_OWNER = JSON.stringify({ routeByModelFamily: true });
 
 const posts = (bench: Bench) => bench.proxy.requests.filter(({ method }) => method === "POST");
 const start = () => OmpProfile.create({ settings: { "providers.webKeyless": false } });
@@ -34,17 +37,24 @@ test(
       ...{ baseUrl: `${bench.proxy.url("main")}/v1`, api: "openai-responses", apiKey: "sk-unused-key" },
       models: [{ id: MODEL, reasoning: false, headers }],
     };
-    const providers = { cliproxyapi: { modelOverrides: { [MODEL]: { headers } } }, direct };
+    const modelOverrides = { [MODEL]: { headers }, [CHAT_MODEL]: { headers } };
+    const providers = { cliproxyapi: { modelOverrides }, direct };
     await omp.writeAgentFile("models.yml", JSON.stringify({ providers }));
+    await omp.writeAgentFile(CONFIG, BY_OWNER);
     await signIn(omp, bench);
-    bench.reset();
 
     await using rpc = await omp.rpc(select);
-    expect(await rpc.prompt("Hello")).toMatchObject({ status: "completed", text: "OK" });
-    const [sent] = posts(bench);
-    expect(sent?.keys).toEqual({ authorization: "primary" });
-    expect(sent?.headers).toContain("x-kept");
-    expect(posts(bench)).toHaveLength(1);
+    for (const [modelId, path] of [
+      [MODEL, "/v1/responses"],
+      [CHAT_MODEL, "/v1/chat/completions"],
+    ]) {
+      bench.reset();
+      await rpc.request({ type: "set_model", provider: "cliproxyapi", modelId });
+      expect(await rpc.prompt("Hello")).toMatchObject({ status: "completed", text: "OK" });
+      const sent = posts(bench);
+      expect(sent).toMatchObject([{ path, headers: expect.arrayContaining(["x-kept"]) }]);
+      expect(sent[0]?.keys).toEqual({ authorization: "primary" });
+    }
 
     // Control: a provider without the extension does send all of them, and the receiver sees it.
     bench.reset();
@@ -113,39 +123,47 @@ test(
   TIMEOUT,
 );
 
-test(
-  "neither a sign-in nor a message follows a redirect",
-  async () => {
+test.each([
+  ["Responses", undefined, MODEL, "/v1/responses", ["/v1/models?client_version=pi"]],
+  [
+    "routing by owner and Chat Completions",
+    ...([BY_OWNER, CHAT_MODEL, "/v1/chat/completions"] as const),
+    ["/v1/models", "/v1/models?client_version=pi"],
+  ],
+] as const)(
+  "neither a sign-in nor a message follows a redirect with %s",
+  async (_name, config, model, path, lists) => {
     await using bench = await startBench();
     await using omp = await start();
+    if (config) await omp.writeAgentFile(CONFIG, config);
     const main = bench.proxy.url("main");
     const destinations = [`${bench.proxy.url("team")}/v1/moved`, `${main}/v1/moved`];
     const paths = () => bench.proxy.requests.map(({ port, path }) => `${port} ${path}`);
 
     for (const to of destinations) {
-      using redirected = bench.proxy.inject({ path: ENHANCED_CATALOG, redirect: { status: 308, to } });
+      using redirected = bench.proxy.inject({ path: /^\/v1\/models/, redirect: { status: 308, to } });
       const { exitCode, output } = await ompLogin(omp, main, bench.keys.primary);
       expect(exitCode).not.toBe(0);
       expect(output.replace(/\s+/g, "")).toContain("redirectstoanotheraddress(HTTP308)");
-      expect(redirected.fired).toBe(1);
-      expect(paths()).toEqual(["main /v1/models?client_version=pi"]);
+      expect(redirected.fired).toBe(lists.length);
+      expect(paths().sort()).toEqual(lists.map((list) => `main ${list}`));
       bench.reset();
     }
-    expect(await omp.readAgentFile(CONFIG)).toBeUndefined();
+    expect(await omp.readAgentFile(CONFIG)).toBe(config);
 
     await signIn(omp, bench);
-    await using rpc = await omp.rpc(select);
+    await using rpc = await omp.rpc({ args: ["--model", `cliproxyapi/${model}`] });
     for (const to of destinations) {
       bench.reset();
-      bench.proxy.inject({ ...POST, redirect: { to } });
+      bench.proxy.inject({ method: "POST", path, redirect: { to } });
       expect(await rpc.prompt("Hello")).toMatchObject({
         status: "error",
         error: expect.stringContaining("307"),
       });
-      expect(paths()).toEqual(["main /v1/responses"]);
+      expect(paths()).toEqual([`main ${path}`]);
 
       // Control: a client that follows the same answer does arrive there.
-      await (await fetch(`${main}/v1/responses`, { method: "POST", body: "{}" })).text();
+      await (await fetch(main + path, { method: "POST", body: "{}" })).text();
       expect(paths()).toHaveLength(3);
       expect(paths().at(-1)).toEndWith("/v1/moved");
     }

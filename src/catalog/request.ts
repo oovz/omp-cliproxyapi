@@ -18,6 +18,8 @@ export interface Catalogs {
   fetchedAt: string;
   /** Decides which models are visible and what they can do. */
   enhanced: CatalogModel[];
+  /** Says who owns which model. Only present, and only requested, while routing by owner is on. */
+  ownership?: CatalogModel[];
 }
 
 class CatalogRefusal extends Refusal {
@@ -36,15 +38,41 @@ export const isNotFound = (error: unknown) =>
 
 /** Request the catalogs that the routing mode needs. Throws a Refusal unless all of them are complete. */
 export async function fetchCatalogs(
-  { root }: Pick<Connection, "root" | "mode">,
+  { root, mode }: Pick<Connection, "root" | "mode">,
   key: string,
   permit: Permit,
   signal?: AbortSignal,
 ): Promise<Catalogs> {
   const fetchedAt = new Date().toISOString();
-  const content = await requestList(root, "/v1/models?client_version=pi", key, permit, signal);
-  if (Array.isArray(content.models)) return { fetchedAt, enhanced: content.models.filter(isObject) };
-  throw new Refusal(Array.isArray(content.data) ? catalogText.plainList(root) : catalogText.notCatalog(root));
+  const request = (path: string) => requestList(root, path, key, permit, signal);
+  // At the same time, because OMP waits only 15 seconds for a list of models.
+  const enhanced = enhancedCatalog(root, request);
+  const ownership = mode === "family" ? ownershipCatalog(root, request) : undefined;
+  // A rejected key matters more than any other failure, so the first failure does not decide.
+  for (const result of await Promise.allSettled([enhanced, ownership])) {
+    if (result.status === "rejected" && isKeyRejection(result.reason)) throw result.reason;
+  }
+  return { fetchedAt, enhanced: await enhanced, ownership: await ownership };
+}
+
+type RequestList = (path: string) => Promise<Record<string, unknown>>;
+
+async function enhancedCatalog(root: string, request: RequestList): Promise<CatalogModel[]> {
+  const { models, data } = await request("/v1/models?client_version=pi");
+  if (Array.isArray(models)) return models.filter(isObject);
+  throw new Refusal(Array.isArray(data) ? catalogText.plainList(root) : catalogText.notCatalog(root));
+}
+
+async function ownershipCatalog(root: string, request: RequestList): Promise<CatalogModel[]> {
+  try {
+    const { data } = await request("/v1/models");
+    if (Array.isArray(data)) return data.filter(isObject);
+    throw new Refusal(catalogText.notCatalog(root));
+  } catch (error) {
+    if (!(error instanceof Refusal) || isKeyRejection(error)) throw error;
+    // Without its outcome, because a missing list of owners does not mean that the address is wrong.
+    throw new Refusal(catalogText.noOwners(error.message));
+  }
 }
 
 async function requestList(

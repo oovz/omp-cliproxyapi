@@ -18,16 +18,34 @@ const DEFAULT_CONTEXT_WINDOW = 128_000;
 export const UNKNOWN_MAX_TOKENS = 16_384;
 
 /** Models to show, and what to remember about them for sending. */
-export function describeCatalogs({ enhanced }: Catalogs): { models: ModelRow[]; rows: SnapshotRows } {
+export function describeCatalogs({ enhanced, ownership }: Catalogs): {
+  models: ModelRow[];
+  rows: SnapshotRows;
+} {
+  const protocolOf = protocolsByOwner(ownership);
   const models: ModelRow[] = [];
   const rows: SnapshotRows = {};
   for (const model of enhanced) {
     const { slug, visibility } = model;
     if (visibility !== "list" || typeof slug !== "string" || !slug) continue;
-    models.push(modelRow(slug, model, responses));
-    rows[slug] = { api: responses.api, ...readFlags(model) };
+    const protocol = protocolOf(slug);
+    models.push(modelRow(slug, model, protocol));
+    rows[slug] = { api: protocol.api, ...readFlags(model) };
   }
   return { models, rows };
+}
+
+/** Only a clear owner leads away from the default. Names of models are never used to guess one. */
+function protocolsByOwner(ownership: CatalogModel[] = []): (id: string) => Protocol {
+  const owners = new Map<unknown, unknown>();
+  for (const { id, owned_by } of ownership) {
+    // Several owners count as none.
+    owners.set(id, !owners.has(id) || owners.get(id) === owned_by ? owned_by : undefined);
+  }
+  return (id) => {
+    const owner = owners.get(id);
+    return PROTOCOLS.find((protocol) => protocol.owners.some((name) => name === owner)) ?? responses;
+  };
 }
 
 /** Translate one catalog row for OMP. Limits and levels are what CLIProxyAPI announces, not tested facts. */

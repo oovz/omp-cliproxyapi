@@ -17,6 +17,8 @@ export const catalogText = {
   plainList: (root: string) =>
     `${root} returned a model list without details. Update CLIProxyAPI to 7.1.3 or later. If it is up to date, make sure that a proxy in front of it keeps "?client_version=pi".`,
   notCatalog: (root: string) => `${root} answered, but not with a CLIProxyAPI model list. Check the address.`,
+  noOwners: (reason: string) =>
+    `Routing by model owner is on, but the list of owners is not available. ${reason} If this keeps happening, run /cpa routing off, then try again. If that fails too because the current service is not available, run /logout first.`,
 
   superseded: "The connection or its settings changed during the refresh, so the result was discarded.",
 };
