@@ -74,6 +74,13 @@ export const statusText = {
     field: 'off, system instructions are sent in the "instructions" field',
     otherProtocol: "do not apply to the protocol of this model",
   },
+  effortUpdates: {
+    label: "Thinking level updates",
+    on: "on, OMP sends a new level as an update within the conversation, so that the prompt cache stays usable. CLIProxyAPI can still turn it into an ordinary level, which is not visible here",
+    off: 'off, because CLIProxyAPI does not announce them for this model or "modelOverrides" in the OMP model settings turns them off. Every request names its level instead',
+    noLevels: "do not apply, because the model has no thinking levels",
+    otherProtocol: "do not apply to the protocol of this model",
+  },
   grammarTools: {
     label: "Native grammar tools",
     on: "on, OMP tools with a grammar are sent in their native format",

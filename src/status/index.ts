@@ -1,6 +1,7 @@
 import type { ExtensionCommandContext } from "@oh-my-pi/pi-coding-agent";
 import { cacheStatus } from "./cache.ts";
 import { connectionStatus } from "./connection.ts";
+import { effortUpdatesStatus } from "./effort-updates.ts";
 import { grammarToolsStatus } from "./grammar-tools.ts";
 import { hostStatus } from "./host.ts";
 import { instructionsStatus } from "./instructions.ts";
@@ -30,6 +31,7 @@ const ITEMS: readonly StatusItem[] = [
   limitsStatus,
   instructionsStatus,
   cacheStatus,
+  effortUpdatesStatus,
   grammarToolsStatus,
 ];
 
