@@ -1,6 +1,7 @@
 import { expect } from "bun:test";
 import { type Bench, type ChannelModel, startBench } from "../bench/index.ts";
 import { ENHANCED_CATALOG } from "../bench/proxy.ts";
+import type { Fact } from "../bench/record.ts";
 import type { RpcSession } from "../drivers/index.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
 import { PROTOCOL_CASES, type ProtocolCase, pathOf } from "./protocol-cases.ts";
@@ -16,20 +17,20 @@ const CONTENT = ["messages", "input", "contents", "system", "instructions", "sys
  * Every field that has to do with reasoning, by its path, whatever the protocol. So a field that nobody
  * expected shows up as well.
  */
-function reasoningFields(body: unknown): Record<string, unknown> {
-  const found: Record<string, unknown> = {};
+function reasoningFields(body: unknown): Record<string, Fact> {
+  const found: Record<string, Fact> = {};
   const walk = (value: unknown, path: string[]) => {
     if (typeof value === "object" && value !== null && !Array.isArray(value)) {
       const entries = Object.entries(value).filter(([name]) => path.length > 0 || !CONTENT.includes(name));
       for (const [name, child] of entries) walk(child, [...path, name]);
-    } else if (/reason|think|effort/i.test(path.join("."))) found[path.join(".")] = value;
+    } else if (/reason|think|effort/i.test(path.join("."))) found[path.join(".")] = value as Fact;
   };
   walk(body, []);
   return found;
 }
 
 /** The fields of a recorded request. */
-const sentFields = ({ probe }: { probe: Record<string, unknown> }) => JSON.parse(String(probe.reasoning));
+const sentFields = ({ probe }: { probe: Record<string, Fact> }): Record<string, unknown> => probe;
 
 interface Announced {
   slug: string;
@@ -47,7 +48,7 @@ async function start(
   const bench = await s.use(
     startBench({
       channels: [{ ...channel, models }],
-      probe: ({ body }) => ({ reasoning: JSON.stringify(reasoningFields(body)) }),
+      probe: ({ body }) => reasoningFields(body),
     }),
   );
   const omp = await s.omp();
@@ -121,11 +122,13 @@ for (const protocol of PROTOCOL_CASES) {
     expect((await state(rpc)).thinkingLevel).toBe("off");
     expect(sentFields(await ask(bench, rpc))).toEqual(reasoning.off);
 
-    // OMP turns a level that the model lacks into one that it has.
+    // OMP turns a level that the model lacks into one that it has, or into none. That is sent like "off",
+    // or not at all.
     await setLevel(rpc, "persistent");
     const { thinkingLevel: replaced } = await state(rpc);
     const sent = sentFields(await ask(bench, rpc))[reasoning.field];
-    expect(sent).toBe(replaced ? reasoning.levels[replaced] : undefined);
+    if (replaced) expect(sent).toBe(reasoning.levels[replaced]);
+    else expect([undefined, reasoning.off[reasoning.field]]).toContain(sent);
   });
 
   scenario(`P6/${name}`, "a conversation with a tool contains no reasoning field", async (s) => {
