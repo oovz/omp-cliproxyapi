@@ -14,3 +14,14 @@ export const realModelId = (model: Model<Api>, level: string | undefined): strin
 
 /** Whether this model stands for such a pair. */
 export const isMerged = ({ thinking }: Model<Api>): boolean => thinking?.effortRouting !== undefined;
+
+/**
+ * For a pair, choosing the first model already turns reasoning off. That model may not know any reasoning
+ * field, so none is sent. For the two OpenAI protocols, which share this setting.
+ */
+export function withoutOffValue<TApi extends "openai-responses" | "openai-completions">(
+  model: Model<TApi>,
+): Model<TApi> {
+  if (!isMerged(model)) return model;
+  return { ...model, compat: { ...model.compat, reasoningDisableMode: "omit" } };
+}

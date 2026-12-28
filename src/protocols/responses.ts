@@ -1,8 +1,8 @@
 import type { OpenAIResponsesOptions } from "@oh-my-pi/pi-ai/providers/openai-responses";
 import { streamOpenAIResponses } from "@oh-my-pi/pi-ai/providers/register-builtins";
 import type { Model } from "@oh-my-pi/pi-ai/types";
-import { realModelId } from "./merged-models.ts";
-import type { Protocol } from "./protocol.ts";
+import { realModelId, withoutOffValue } from "./merged-models.ts";
+import { OFF_AS_NONE, type Protocol } from "./protocol.ts";
 
 export const responses: Protocol = {
   api: "openai-responses",
@@ -10,9 +10,10 @@ export const responses: Protocol = {
   owners: [],
   thinking: { mode: "effort", levels: ["minimal", "low", "medium", "high", "xhigh", "max"] },
   requiresMaxTokens: false,
-  // Explicit in both directions, because OMP otherwise decides by the name of the model.
-  compat: (model) => ({
+  compat: (model, reasoning) => ({
+    // Explicit in both directions, because OMP otherwise decides by the name of the model.
     supportsConfigurationUpdate: model.supports_reasoning_effort_updates === true,
+    ...(reasoning ? OFF_AS_NONE : undefined),
   }),
   sending: {
     basePath: "/v1",
@@ -23,7 +24,7 @@ export const responses: Protocol = {
     stream({ model, context, options, modelId, row }) {
       return streamOpenAIResponses(
         {
-          ...(model as Model<"openai-responses">),
+          ...withoutOffValue(model as Model<"openai-responses">),
           // The adapter does not choose between merged models itself.
           requestModelId: modelId,
           // Despite its name, this decides the format of every tool that has a grammar, and of its calls in
