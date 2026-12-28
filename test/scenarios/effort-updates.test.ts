@@ -111,8 +111,6 @@ for (const transport of ["SSE", "WebSocket"]) {
         const turn = await rpc.prompt(`Message ${index}`);
         expect(turn).toMatchObject({ status: "completed", text: `Reply ${index}` });
       }
-      const [text = ""] = notices((await rpc.prompt("/cpa status")).frames);
-      expect(text).toContain(`\nThinking level updates: ${status}`);
 
       const { requests } = bench.proxy;
       const isSocket = transport === "WebSocket";
@@ -143,6 +141,9 @@ for (const transport of ["SSE", "WebSocket"]) {
       const [one = [], two = [], three = []] = received.map(items);
       expect(two.slice(0, one.length)).toEqual(one);
       expect(three.slice(0, two.length)).toEqual(two);
+
+      const [text = ""] = notices((await rpc.prompt("/cpa status")).frames);
+      expect(text).toContain(`\nThinking level updates: ${status}`);
     });
   }
 }
