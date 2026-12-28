@@ -14,6 +14,7 @@ import {
   NEW,
   notices,
   ompLogin,
+  stalled,
   toolsRun,
   WEBSOCKETS,
   WHICH_KEY,
@@ -87,11 +88,6 @@ const posts = (bench: Bench) => bench.proxy.requests.filter(({ method }) => meth
 /** How many requests went over each WebSocket. */
 const asked = (bench: Bench) => sockets(bench).map(({ messages }) => messages?.sent.length ?? 0);
 
-/** Resolves once the upstream has the request with this number and holds back its answer. */
-async function stalled(bench: Bench, number: number) {
-  while (!bench.upstreams.codex.requests[number - 1]?.faults.length) await Bun.sleep(10);
-}
-
 interface Break {
   replies: Reply[];
   /** The exchange in which it breaks. The first one is an ordinary message before it. */
@@ -141,7 +137,7 @@ const BREAKS: Record<string, Break> = {
 };
 
 const breakOff = (bench: Bench, { replies, exchange, after }: Break) => {
-  const until = after === "response.create" ? stalled(bench, exchange) : undefined;
+  const until = after === "response.create" ? stalled(bench.upstreams.codex, exchange) : undefined;
   const cut: MessageCut = { after, exchange, until };
   bench.upstreams.codex.enqueue({}, ...replies);
   return bench.proxy.inject({ upgrade: true, times: 1, cut });

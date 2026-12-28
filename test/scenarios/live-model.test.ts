@@ -4,17 +4,19 @@ import { join } from "node:path";
 import { type Bench, type Channel, type ChannelModel, startBench } from "../bench/index.ts";
 import { ENHANCED_CATALOG } from "../bench/proxy.ts";
 import type { MessageFacts } from "../bench/record.ts";
-import type { Upstream } from "../bench/upstream.ts";
 import type { OmpProfile, RpcSession } from "../drivers/index.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
+import { history, updates } from "./effort.ts";
 import {
   calls,
+  command,
   edit,
   formats,
   inference,
   notices,
   selections,
   signIn,
+  stalled,
   toolsRun,
   WEBSOCKETS,
   wrapped,
@@ -42,16 +44,9 @@ const CHANGED = `CLIProxyAPI changed ${MODEL}. The change applies from the next 
 /** Time for anything OMP or the extension might still do. */
 const SETTLE_MS = 1_500;
 
-/** The level that the newest update in a request names. */
-function update(body: unknown): string | null {
-  const { input } = (body ?? {}) as { input?: { type?: string; reasoning?: { effort: string } }[] };
-  const updates = Array.isArray(input) ? input.filter(({ type }) => type === "configuration_update") : [];
-  return updates.at(-1)?.reasoning?.effort ?? null;
-}
-
 async function start(s: Scenario, settings: Record<string, unknown> = {}) {
   const bench = await s.use(
-    startBench({ channels: CHANNELS, probe: ({ body }) => ({ update: update(body) }) }),
+    startBench({ channels: CHANNELS, probe: ({ body }, labels) => history(body, labels) }),
   );
   const omp = await s.omp({ settings: { [WEBSOCKETS]: true, ...settings } });
   await signIn(omp, bench);
@@ -76,7 +71,6 @@ function withdraw(bench: Bench) {
 }
 
 const setLevel = (rpc: RpcSession, level: string) => rpc.request({ type: "set_thinking_level", level });
-const command = async (rpc: RpcSession, line: string) => notices((await rpc.prompt(line)).frames);
 
 /** Every request for a reply in the form in which OMP sent it. */
 const sent = (bench: Bench) =>
@@ -93,7 +87,8 @@ const received = (bench: Bench) =>
   bench.upstreams.codex.requests.map((request) => ({
     format: formats(request).edit,
     level: request.body?.effort,
-    update: request.probe.update,
+    // The level that the newest update in it names.
+    update: updates(request).at(-1)?.split(":")[1] ?? null,
     calls: calls(request),
   }));
 
@@ -220,7 +215,7 @@ scenario("D8", "during a reply, only what each request decides changes at once",
     stall: { after: "headers", until: release.promise },
   });
   const reply = rpc.prompt("Change the note");
-  while (!bench.upstreams.codex.requests[1]?.faults.length) await Bun.sleep(10);
+  await stalled(bench.upstreams.codex, 2);
   const selected = await selections(omp);
   withdraw(bench);
   expect(await command(rpc, "/cpa refresh")).toEqual([UP_TO_DATE]);
@@ -266,11 +261,6 @@ async function open(
   bench.reset();
   const tui = await s.use(omp.tui({ args: ["--model", `cliproxyapi/${model.alias}`, ...args] }));
   return { bench, omp, tui, upstream: bench.upstreams.chat };
-}
-
-/** Resolves once the upstream has the request with this number and holds back its answer. */
-async function stalled({ requests }: Upstream, number: number) {
-  while (!requests[number - 1]?.faults.length) await Bun.sleep(10);
 }
 
 const THINKER = { name: "unknown-model", alias: "acme/thinker", thinking: { levels: ["low", "high"] } };

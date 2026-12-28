@@ -6,7 +6,7 @@ import { OWNERSHIP_CATALOG } from "../bench/proxy.ts";
 import type { Fact, Probe } from "../bench/record.ts";
 import { type IncomingCall, REASONING_STATE, type Reply } from "../bench/upstream.ts";
 import type { RpcSession } from "../drivers/index.ts";
-import { SubagentTeam } from "../drivers/subagents.ts";
+import { SubagentTeam, subagentOf } from "../drivers/subagents.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
 import { CONFIG, edit, history, inference, notices, signIn, toolsRun } from "./support.ts";
 
@@ -276,12 +276,8 @@ scenario("H1", "a native grammar tool, from Responses to Chat, goes on", async (
   expect(files).toEqual({ note: "first\nrun-1\n", runs: "run-2\n" });
 });
 
-/** Whose request it is. The conversation of the main session also contains the assignments. */
-const sender: Probe = ({ body }) => {
-  const text = JSON.stringify(body) ?? "";
-  const assigned = /Start team\d+ now\./.test(text) ? null : /Assignment for (team\d+-\d+)\./.exec(text);
-  return { sender: assigned?.[1] ?? "main" };
-};
+/** Whose request it is. */
+const sender: Probe = ({ body }) => ({ sender: subagentOf(body) ?? "main" });
 const sentBy = (bench: Bench, name: string) =>
   inference(bench)
     .filter(({ probe }) => probe.sender === name)

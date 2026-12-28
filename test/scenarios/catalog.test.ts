@@ -5,7 +5,7 @@ import { type Bench, startBench } from "../bench/index.ts";
 import { ENHANCED_CATALOG, type Injection, OWNERSHIP_CATALOG } from "../bench/proxy.ts";
 import type { OmpProfile, RpcSession } from "../drivers/index.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
-import { ageModels, CONFIG, notices, SNAPSHOT, selections, signIn, wrapped } from "./support.ts";
+import { ageModels, CONFIG, command, notices, SNAPSHOT, selections, signIn, wrapped } from "./support.ts";
 
 const select = (id: string) => ["--model", `cliproxyapi/${id}`];
 /** Time for anything OMP or the extension might still send. */
@@ -19,9 +19,6 @@ async function firstNotice(rpc: RpcSession): Promise<string> {
   await rpc.waitFor(({ method }) => method === "notify");
   return notices(rpc.frames).join("\n---\n");
 }
-
-/** What a command shows. */
-const command = async (rpc: RpcSession, text: string) => notices((await rpc.prompt(text)).frames);
 
 async function offered(rpc: RpcSession): Promise<string[]> {
   const { models } = await rpc.request<{ models: { provider: string; id: string }[] }>({

@@ -7,7 +7,7 @@ import type { MessageFacts } from "../bench/record.ts";
 import type { Reply, ToolCall, UpstreamRecord } from "../bench/upstream.ts";
 import type { RpcSession } from "../drivers/rpc.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
-import { edit, formats, history, signIn, toolsRun } from "./support.ts";
+import { edit, formats, history, signIn, stalled, toolsRun } from "./support.ts";
 
 const NATIVE = "acme/native";
 const PLAIN = "acme/plain";
@@ -147,11 +147,6 @@ scenario("O4", "results stay usable when the next model takes the other format",
 const SETTLE_MS = 1_500;
 const never = new Promise<void>(() => {});
 
-/** Resolves once the upstream holds back the rest of its answer to the request with this number. */
-async function stalled(bench: Bench, number: number) {
-  while (!bench.upstreams.codex.requests[number - 1]?.faults.length) await Bun.sleep(10);
-}
-
 /** Resolves once OMP has passed on an update of this kind. */
 const update = (rpc: RpcSession, kind: string) =>
   rpc.waitFor(
@@ -186,7 +181,7 @@ interface Cancellation {
 const CANCELLATIONS: Record<string, Cancellation> = {
   "before the first text": {
     replies: () => [{ stall: { after: "headers", until: never } }],
-    moment: ({ bench }) => stalled(bench, 1),
+    moment: ({ bench }) => stalled(bench.upstreams.codex, 1),
     outcomes: ["caller-closed"],
     ran: [],
   },
@@ -218,7 +213,7 @@ const CANCELLATIONS: Record<string, Cancellation> = {
       { tools: [edit(bench, "edit-1", true, "second")] },
       { stall: { after: "headers", until: never } },
     ],
-    moment: ({ bench }) => stalled(bench, 2),
+    moment: ({ bench }) => stalled(bench.upstreams.codex, 2),
     outcomes: ["complete", "caller-closed"],
     ran: ["edit"],
     files: { "note.txt": "first\nsecond\n" },
@@ -286,7 +281,7 @@ scenario("B5", "Escape ends the work on the screen", async (s) => {
   // OMP puts a message that got no answer back into the composer.
   bench.upstreams.codex.enqueue({ stall: { after: "headers", until: never } });
   await tui.submit("Hello");
-  await stalled(bench, 1);
+  await stalled(bench.upstreams.codex, 1);
   await tui.waitFor(WORKING);
   tui.press("escape");
   await tui.waitUntilGone(WORKING);

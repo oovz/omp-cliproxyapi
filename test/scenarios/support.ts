@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import type { Bench } from "../bench/index.ts";
 import type { MessageFacts } from "../bench/record.ts";
-import type { ToolCall } from "../bench/upstream.ts";
+import type { ToolCall, Upstream } from "../bench/upstream.ts";
 import type { OmpProfile, RpcFrame, RpcSession } from "../drivers/index.ts";
 
 /** Files of the extension in the agent directory. */
@@ -113,6 +113,11 @@ export async function requested(bench: Bench, count: number) {
   }
 }
 
+/** Resolves once the upstream has the request with this number and holds back its answer. */
+export async function stalled({ requests }: Upstream, number: number) {
+  while (!requests[number - 1]?.faults.length) await Bun.sleep(10);
+}
+
 /** Everything that asked a model for something, in order. */
 export const inference = (bench: Bench) =>
   bench.proxy.requests.filter(({ upgrade, method }) => upgrade || method === "POST");
@@ -159,7 +164,7 @@ export const formats = ({ body }: Pick<MessageFacts, "body">): Record<string, st
 /** Calls and results of the conversation in every request, in order. */
 export const history = ({ requests }: Pick<Bench["proxy"], "requests">) => requests.map(calls);
 
-/** Run a command of the extension and return what it told the user. */
+/** Run a command of the extension and return what it told the user, one text for each notice. The result comes last. */
 export const command = async (rpc: RpcSession, text: string) => notices((await rpc.prompt(text)).frames);
 
 /** Change the address to that of the port `team`, and the key to the second one. */

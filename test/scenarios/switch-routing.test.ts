@@ -7,7 +7,7 @@ import { ENHANCED_CATALOG, type Injection, OWNERSHIP_CATALOG } from "../bench/pr
 import { candidate, installArguments } from "../drivers/candidate.ts";
 import type { OmpProfile, RpcSession } from "../drivers/index.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
-import { CONFIG, notices, ompLogin, SNAPSHOT, signIn, wrapped } from "./support.ts";
+import { CONFIG, command, notices, ompLogin, SNAPSHOT, signIn, wrapped } from "./support.ts";
 
 /** Belongs to moonshot, so it uses Chat Completions while routing by owner is on. */
 const MODEL = "acme/writer";
@@ -26,9 +26,6 @@ const ON = [
 ];
 const OFF = ["Routing by model owner: off", "Using OpenAI Responses: 2 models"];
 const USAGE = "Usage: /cpa routing [on|off]";
-
-/** What a command shows, one text for each notice. The result comes last. */
-const command = async (rpc: RpcSession, text: string) => notices((await rpc.prompt(text)).frames);
 
 /** Run `/cpa routing ...` and expect the state it shows, apart from the line about the model list. */
 async function routing(rpc: RpcSession, argument: string, state: string[]) {
