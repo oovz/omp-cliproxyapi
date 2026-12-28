@@ -28,6 +28,8 @@ export interface Reply {
   delay?: Delay;
   /** Wait in the middle of a streamed reply. */
   stall?: { after: Stage; until: Delay };
+  /** Send this as one more event of the stream after the given stage, then end the response normally. */
+  event?: { after: Stage; body: unknown };
   /** Drop the connection: `connection` without any response, otherwise right after the given stage. */
   cut?: "connection" | Stage;
 }
@@ -44,7 +46,7 @@ export type Responder = (call: IncomingCall) => Reply;
 export interface UpstreamRecord extends RequestRecord {
   status: number | null;
   outcome: "pending" | "complete" | "cut" | "caller-closed";
-  /** Faults that took effect, such as `status:503`, `delay`, `stall:text` or `cut:first-text`. */
+  /** Faults that took effect, such as `status:503`, `delay`, `stall:text`, `event:text` or `cut:first-text`. */
   faults: string[];
 }
 
@@ -109,7 +111,7 @@ export async function startUpstream(protocol: Protocol, recorder: Recorder): Pro
   let responder = defaultResponder;
 
   async function answer(record: UpstreamRecord, reply: Reply, response: ServerResponse, body: unknown) {
-    const { cut, stall, status = 200 } = reply;
+    const { cut, stall, event, status = 200 } = reply;
     if (reply.delay !== undefined) {
       record.faults.push("delay");
       if (!(await waitWhileOpen(reply.delay, response))) return;
@@ -135,13 +137,13 @@ export async function startUpstream(protocol: Protocol, recorder: Recorder): Pro
     const content = { model, tools, text: reply.text ?? (tools.length > 0 ? "" : "OK") };
     if (!protocol.streams(body)) {
       if (!protocol.whole) throw new Error("This upstream only answers streaming requests");
-      if (cut || stall) throw new Error("cut and stall need a streaming request");
+      if (cut || stall || event) throw new Error("cut, stall and event need a streaming request");
       sendBody(response, 200, reply.headers ?? {}, protocol.whole(content));
       return;
     }
 
     const frames = protocol.stream(content);
-    for (const stage of [cut, stall?.after]) {
+    for (const stage of [cut, stall?.after, event?.after]) {
       if (stage && stage !== "headers" && !frames.some((frame) => frame.stage === stage)) {
         throw new Error(`The reply never reaches stage "${stage}"`);
       }
@@ -151,6 +153,11 @@ export async function startUpstream(protocol: Protocol, recorder: Recorder): Pro
       if (stall?.after === stage) {
         record.faults.push(`stall:${stage}`);
         if (!(await waitWhileOpen(stall.until, response))) return false;
+      }
+      if (event?.after === stage) {
+        record.faults.push(`event:${stage}`);
+        response.end(`data: ${JSON.stringify(event.body)}\n\n`);
+        return false;
       }
       if (cut !== stage) return true;
       record.faults.push(`cut:${stage}`);

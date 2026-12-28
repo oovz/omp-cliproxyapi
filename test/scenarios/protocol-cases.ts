@@ -9,7 +9,7 @@ export interface ProtocolCase {
   /** Serves `model` in such a way that the extension picks this protocol for it. */
   channel: Channel & { kind: ChannelKind };
   model: string;
-  /** Where the requests arrive, below the service root. */
+  /** Where the requests arrive, below the service root. `{model}` stands for the ID of the model, see `pathOf`. */
   path: string;
   /** Field of the output limit in the body of a request, nested ones as `parent.child`. */
   outputLimit: string;
@@ -26,6 +26,9 @@ export interface ProtocolCase {
     off: Record<string, unknown>;
   };
 }
+
+/** Where a request to one model arrives. */
+export const pathOf = ({ path }: ProtocolCase, model: string): string => path.replace("{model}", model);
 
 /** The two OpenAI protocols take the same levels under the same names. */
 const EFFORTS = Object.fromEntries(
@@ -62,6 +65,23 @@ export const PROTOCOL_CASES: ProtocolCase[] = [
     reasoning: {
       ...{ scenario: "P4", field: "reasoning_effort", levels: EFFORTS },
       off: { reasoning_effort: "none" },
+    },
+  },
+  {
+    name: "gemini",
+    owners: ["google", "antigravity"],
+    channel: { kind: "gemini", models: [{ name: "gemini-test", alias: "acme/gem" }] },
+    model: "acme/gem",
+    path: "/v1beta/models/{model}:streamGenerateContent?alt=sse",
+    outputLimit: "generationConfig.maxOutputTokens",
+    unknownOutputLimit: null,
+    reasoning: {
+      ...{ scenario: "P5/gemini", field: "generationConfig.thinkingConfig.thinkingLevel" },
+      levels: { minimal: "MINIMAL", low: "LOW", medium: "MEDIUM", high: "HIGH", xhigh: "xhigh" },
+      off: {
+        "generationConfig.thinkingConfig.includeThoughts": false,
+        "generationConfig.thinkingConfig.thinkingLevel": "MINIMAL",
+      },
     },
   },
 ];

@@ -5,6 +5,7 @@ import { Labels, type Probe, Recorder } from "./record.ts";
 import { type Protocol, startUpstream, type Upstream } from "./upstream.ts";
 import { chatProtocol } from "./upstream-chat.ts";
 import { codexProtocol } from "./upstream-codex.ts";
+import { geminiProtocol } from "./upstream-gemini.ts";
 
 /** Model entry of a CLIProxyAPI channel. Further fields, such as `thinking`, are passed on unchanged. */
 export interface ChannelModel {
@@ -46,6 +47,11 @@ const CHANNELS = {
       "base-url": url,
       "api-key-entries": [{ "api-key": key }],
     }),
+  },
+  gemini: {
+    protocol: geminiProtocol,
+    section: "gemini-api-key",
+    entry: (_channel, url, key) => ({ "api-key": key, "base-url": url }),
   },
 } satisfies Record<string, ChannelType>;
 

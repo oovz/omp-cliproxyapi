@@ -18,6 +18,9 @@ export type Level = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
  */
 export const OFF_AS_NONE = { reasoningDisableMode: "none-effort" } as const;
 
+/** Stands in for an unknown output limit. Requests leave it out wherever the protocol allows that. */
+export const UNKNOWN_MAX_TOKENS = 16_384;
+
 /** Everything the extension knows about one client protocol. Each protocol has its own file. */
 export interface Protocol {
   api: "openai-responses" | "openai-completions" | "anthropic-messages" | "google-generative-ai";

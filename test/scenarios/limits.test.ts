@@ -5,7 +5,7 @@ import { type Bench, startBench } from "../bench/index.ts";
 import { ENHANCED_CATALOG } from "../bench/proxy.ts";
 import type { RpcSession } from "../drivers/rpc.ts";
 import { scenario } from "../runner/scenario.ts";
-import { PROTOCOL_CASES } from "./protocol-cases.ts";
+import { PROTOCOL_CASES, pathOf } from "./protocol-cases.ts";
 import { CONFIG, notices, signIn } from "./support.ts";
 
 const IMAGE = {
@@ -54,7 +54,8 @@ function numberAt(body: unknown, field: string): number | null {
   return typeof value === "number" ? value : null;
 }
 
-for (const { name, owners, channel, path, outputLimit, unknownOutputLimit } of PROTOCOL_CASES) {
+for (const protocol of PROTOCOL_CASES) {
+  const { name, owners, channel, outputLimit, unknownOutputLimit } = protocol;
   scenario(`P1/${name}`, async (s) => {
     const ids = Object.keys(MODELS);
     const bench = await s.use(
@@ -103,7 +104,7 @@ for (const { name, owners, channel, path, outputLimit, unknownOutputLimit } of P
       const sent = bench.proxy.requests.filter(({ body }) => body?.model === modelId);
       expect(sent.map((request) => [request.path, request.probe])).toEqual([
         [
-          path,
+          pathOf(protocol, modelId),
           {
             limit: known ? expected.maxTokens : unknownOutputLimit,
             image: expected.input.includes("image"),
