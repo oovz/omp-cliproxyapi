@@ -44,6 +44,8 @@ providers:
 | `cost`                        | US dollars per million tokens. OMP uses it to estimate costs.                                                                                                        |
 | `compat.uncachedInstructions` | `true` sends system instructions as developer messages, `false` sends them in the `instructions` field. This applies only to OpenAI Responses, the default protocol. |
 
+With Google Gemini, `maxTokens` is enough to set an output limit. You need `omitMaxOutputTokens: false` as well only for a limit of exactly 16,384 tokens, because OMP uses that number when the limit is unknown.
+
 A key can contain `*`, for example `team/*`. The entry with the exact ID takes priority.
 
 These settings change what OMP does. They do not raise the limits of the upstream service or add image support to a model.
