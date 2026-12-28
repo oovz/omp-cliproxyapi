@@ -9,6 +9,7 @@ export const profileText = {
   unreadable: "it cannot be read",
   unreadableBecause: (cause: string) => `it cannot be read (${cause})`,
   notJson: "it is not valid JSON",
+  notYaml: "it is not valid YAML",
   notObject: "it must contain a JSON object",
   badField: (name: string) => `"${name}" has an invalid value`,
 

@@ -126,6 +126,18 @@ test.each([
   expect(providerConflict()).toBeUndefined();
 });
 
+test.each([
+  ["models.json", `{ "providers": { "cliproxyapi": { "apiKey": ${KEY} } } }`, "not valid JSON"],
+  ["models.json", `{ "providers": { "cliproxyapi": { ${KEY}: 1 } } }`, "not valid JSON"],
+  ["models.yml", `providers:\n  cliproxyapi:\n    apiKey: *${KEY}\n`, "not valid YAML"],
+  ["models.yml", `providers: { cliproxyapi: { apiKey: "${KEY}`, "not valid YAML"],
+])("a syntax error in %s is reported without quoting the file: %s", (name, content, reason) => {
+  profile.write(name, content);
+  expect(providerConflict()).toContain(profile.path(name));
+  expect(providerConflict()).toContain(reason);
+  expect(providerConflict()).not.toContain(KEY);
+});
+
 test("only the file that OMP reads counts", () => {
   const conflict = '{ /* comment */ "providers": { "cliproxyapi": { "apiKey": "a" } }, }';
   expect(providerConflict()).toBeUndefined();
