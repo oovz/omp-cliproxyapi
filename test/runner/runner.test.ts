@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { REPOSITORY } from "../drivers/candidate.ts";
 import { temporaryDirectory } from "../drivers/fixtures.ts";
-import { type Outcome, requiredOn, type ScenarioDefinition, select } from "./plan.ts";
+import { ciPlan, type Outcome, requiredOn, type ScenarioDefinition, select } from "./plan.ts";
 import { runScenarios } from "./run.ts";
 
 const LIST: ScenarioDefinition[] = [
@@ -11,6 +11,7 @@ const LIST: ScenarioDefinition[] = [
   { id: "X2/chat", title: "second, chat", platforms: "windows" },
   { id: "X2/gemini", title: "second, gemini", platforms: "windows" },
   { id: "X10", title: "tenth", platforms: "windows" },
+  { id: "X11", title: "not written", platforms: "all", pending: true },
 ];
 
 /** Run the real runner on a scenario file with this body. */
@@ -70,6 +71,11 @@ test("fails when a scenario file is broken, even if the requested scenario passe
   expect((await run(["X1"], body)).ok).toBe(false);
 });
 
+test("fails when a scenario has a test but is still marked as not written", async () => {
+  const body = `scenario("X1", async () => {}); scenario("X11", async () => {});`;
+  expect((await run(["X1"], body)).ok).toBe(false);
+});
+
 test("a timed out case still releases what it was starting", async () => {
   await using scratch = await temporaryDirectory();
   const marker = join(scratch.path, "released").replaceAll("\\", "/");
@@ -90,11 +96,15 @@ test("IDs are matched exactly, or by their protocol parts, and unknown ones are 
 });
 
 test("a release run needs every scenario of the platform", () => {
-  expect(requiredOn(LIST, "windows")).toEqual(["X1", "X2/chat", "X2/gemini", "X10"]);
-  expect(requiredOn(LIST, "linux")).toEqual(["X1"]);
+  expect(requiredOn(LIST, "windows")).toEqual(["X1", "X2/chat", "X2/gemini", "X10", "X11"]);
+  expect(requiredOn(LIST, "linux")).toEqual(["X1", "X11"]);
 });
 
-test.each([[["Z9"]], [[]], [["--all", "C1"]], [["--all", "--platform", "beos"]]])(
+test("CI runs the written scenarios of all platforms and names the others", () => {
+  expect(ciPlan(LIST)).toEqual({ ids: ["X1"], pending: ["X11"] });
+});
+
+test.each([[["Z9"]], [[]], [["--all", "C1"]], [["--all", "--ci"]], [["--all", "--platform", "beos"]]])(
   "the command refuses %j before running anything",
   async (args) => {
     const child = Bun.spawn([process.execPath, join(REPOSITORY, "test/runner/cli.ts"), ...args], {

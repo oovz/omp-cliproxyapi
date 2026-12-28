@@ -35,6 +35,8 @@ export function scenario(
   const current = currentRun();
   const definition = loadScenarios(current?.list).find((entry) => entry.id === id);
   if (!definition) throw new Error(`Scenario ${id} is not in the scenario list`);
+  if (definition.pending)
+    throw new Error(`Scenario ${id} has a test. Remove "pending" from the scenario list`);
   if (current && !current.ids.includes(id)) return;
 
   const record = (event: JournalEntry["event"]) => {

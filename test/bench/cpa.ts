@@ -28,6 +28,9 @@ const RELEASES = {
 
 export type CpaVersion = keyof typeof RELEASES;
 
+/** The version a bench starts by default. */
+export const CPA_VERSION: CpaVersion = "8.1.38";
+
 export function releaseAsset(version: CpaVersion, platform: string, arch: string) {
   const assets: Record<string, readonly [string, string]> = RELEASES[version];
   const asset = assets[`${platform}-${arch}`];

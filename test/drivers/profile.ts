@@ -283,6 +283,8 @@ function isolatedEnvironment(root: string): Record<string, string> {
     HTTP_PROXY: UNUSABLE_PROXY,
     HTTPS_PROXY: UNUSABLE_PROXY,
     NO_PROXY: "127.0.0.1,localhost",
+    // On a cloud machine, OMP otherwise offers the models of its account and asks the machine for keys.
+    AWS_EC2_METADATA_DISABLED: "true",
     // A generated title is one more model request, which would disturb every request count.
     PI_NO_TITLE: "1",
     PI_NOTIFICATIONS: "off",

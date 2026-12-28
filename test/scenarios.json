@@ -2,22 +2,26 @@
   {
     "id": "M1",
     "title": "Responses: sign in, automatic routing and a full tool round trip",
-    "platforms": "all"
+    "platforms": "all",
+    "pending": true
   },
   {
     "id": "M2",
     "title": "Messages: sign in, automatic routing and a full tool round trip",
-    "platforms": "all"
+    "platforms": "all",
+    "pending": true
   },
   {
     "id": "M3",
     "title": "Gemini: sign in, automatic routing and a full tool round trip",
-    "platforms": "all"
+    "platforms": "all",
+    "pending": true
   },
   {
     "id": "M4",
     "title": "Chat Completions: sign in, automatic routing and a full tool round trip",
-    "platforms": "all"
+    "platforms": "all",
+    "pending": true
   },
 
   {
@@ -31,8 +35,18 @@
     "platforms": "windows"
   },
   { "id": "C3", "title": "The sign-in still works after a restart", "platforms": "all" },
-  { "id": "C4", "title": "Changing the key: wrong key, cancel, correct key", "platforms": "all" },
-  { "id": "C5", "title": "Changing the address with the saved key or a new one", "platforms": "all" },
+  {
+    "id": "C4",
+    "title": "Changing the key: wrong key, cancel, correct key",
+    "platforms": "all",
+    "pending": true
+  },
+  {
+    "id": "C5",
+    "title": "Changing the address with the saved key or a new one",
+    "platforms": "all",
+    "pending": true
+  },
   {
     "id": "C6",
     "title": "Changing the connection while another OMP process is working",
@@ -92,7 +106,8 @@
   {
     "id": "R3",
     "title": "Switching routing on and off, with restarts and refused input",
-    "platforms": "all"
+    "platforms": "all",
+    "pending": true
   },
   { "id": "R4", "title": "Routing stays unchanged when a catalog request fails", "platforms": "windows" },
   { "id": "R6", "title": "Models and routes are kept while the owner catalog fails", "platforms": "windows" },
