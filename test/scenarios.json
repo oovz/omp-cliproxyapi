@@ -106,8 +106,7 @@
   {
     "id": "R3",
     "title": "Switching routing on and off, with restarts and refused input",
-    "platforms": "all",
-    "pending": true
+    "platforms": "all"
   },
   { "id": "R4", "title": "Routing stays unchanged when a catalog request fails", "platforms": "windows" },
   { "id": "R6", "title": "Models and routes are kept while the owner catalog fails", "platforms": "windows" },
