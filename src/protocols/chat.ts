@@ -1,10 +1,9 @@
 import type { OpenAICompletionsOptions } from "@oh-my-pi/pi-ai/providers/openai-completions";
 import { streamOpenAICompletions } from "@oh-my-pi/pi-ai/providers/register-builtins";
 import type { Model } from "@oh-my-pi/pi-ai/types";
-import type { Effort } from "@oh-my-pi/pi-catalog/effort";
-import { resolveWireModelId } from "@oh-my-pi/pi-catalog/model-thinking";
 import { Refusal } from "../refusal.ts";
 import { requestText } from "../text/request.ts";
+import { realModelId } from "./merged-models.ts";
 import type { Protocol } from "./protocol.ts";
 
 export const chat: Protocol = {
@@ -23,8 +22,7 @@ export const chat: Protocol = {
         if (extraBody && "model" in extraBody) throw new Refusal(requestText.modelReplaced);
       }
       // The adapter chooses between merged models itself, by the same rule.
-      const level = options.disableReasoning ? undefined : (options.reasoning as Effort | undefined);
-      return resolveWireModelId(model, level);
+      return realModelId(model, options.disableReasoning ? undefined : options.reasoning);
     },
     stream({ model, context, options }) {
       return streamOpenAICompletions(model as Model<"openai-completions">, context, options);
