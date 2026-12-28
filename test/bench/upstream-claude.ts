@@ -5,12 +5,13 @@ import {
   outputTokens,
   type Protocol,
   REASONING_STATE,
+  SEARCH_QUERY,
   textDeltas,
 } from "./upstream.ts";
 
 /**
  * The Claude channel posts to `<base>/v1/messages?beta=true`. CLIProxyAPI hands these events to a Messages
- * client unchanged. OMP always streams, so there is no reply to a request that does not.
+ * client unchanged.
  */
 function stream(content: Content): Frame[] {
   const { model, reasoning, text, tools } = content;
@@ -58,9 +59,34 @@ function stream(content: Content): Frame[] {
   return frames;
 }
 
+/** OMP does not stream when it searches the web. */
+function whole({ model, text, tools, inputTokens, search }: Content): unknown {
+  if (tools.length > 0) throw new Error("Tool calls need a streaming request");
+  const id = nextId("srvtoolu");
+  const found = search && { type: "web_search_result", ...search, encrypted_content: "", page_age: null };
+  const citations = search && [
+    { type: "web_search_result_location", ...search, encrypted_index: "", cited_text: text },
+  ];
+  return {
+    ...{ id: nextId("msg"), type: "message", role: "assistant", model },
+    content: [
+      ...(search
+        ? [
+            { type: "server_tool_use", id, name: "web_search", input: { query: SEARCH_QUERY } },
+            { type: "web_search_tool_result", tool_use_id: id, content: [found] },
+          ]
+        : []),
+      { type: "text", text, ...(citations ? { citations } : {}) },
+    ],
+    ...{ stop_reason: "end_turn", stop_sequence: null },
+    usage: { input_tokens: inputTokens, output_tokens: outputTokens({ text, tools }) },
+  };
+}
+
 export const claudeProtocol: Protocol = {
   base: "",
   route: /^\/v1\/messages(\?|$)/,
   streams: (body) => body?.stream === true,
   stream,
+  whole,
 };

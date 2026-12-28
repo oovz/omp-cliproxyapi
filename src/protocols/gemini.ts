@@ -23,7 +23,7 @@ export const gemini: Protocol = {
     modelId(model, { thinking }: GoogleOptions) {
       // The options no longer contain OMP's name of the level, but every level of a pair asks the same model.
       const id = realModelId(model, thinking?.enabled ? model.thinking?.efforts[0] : undefined);
-      if (CHANGES_PATH.test(id)) throw new Refusal(requestText.unsafeModelId);
+      requireSafeId(id);
       return id;
     },
     stream({ model, context, options, modelId }) {
@@ -40,11 +40,16 @@ export const gemini: Protocol = {
 };
 
 /**
- * The adapter puts the model ID into the path as it is. These would lead to another path, or could behind a
+ * OMP puts the model ID into the path as it is, for messages and for searches. These would lead to another path, or could behind a
  * reverse proxy: a query, a fragment, anything already encoded, a backslash, which URLs turn into a slash,
  * control characters, which URLs drop, and dot segments.
  */
 const CHANGES_PATH = /[?#%\\\p{Cc}]|(^|\/)\.{1,2}(\/|$)/u;
+
+/** Throws a Refusal if a request with this model ID would go to another address. */
+export function requireSafeId(id: string): void {
+  if (CHANGES_PATH.test(id)) throw new Refusal(requestText.unsafeModelId);
+}
 
 /**
  * The adapter does not choose between merged models: it asks the one that OMP shows. This puts the one that
