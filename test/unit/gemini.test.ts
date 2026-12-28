@@ -9,7 +9,7 @@ import { modelRow } from "../../src/catalog/models.ts";
 import type { CatalogModel } from "../../src/catalog/request.ts";
 import { PLACEHOLDER_BASE_URL, PROVIDER_ID } from "../../src/identity.ts";
 import { createBinding } from "../../src/profile/binding.ts";
-import { gemini } from "../../src/protocols/gemini.ts";
+import { askFor, gemini } from "../../src/protocols/gemini.ts";
 import { stream } from "../../src/provider/stream.ts";
 import { limitsStatus } from "../../src/status/limits.ts";
 import { CONFIG, KEY, SNAPSHOT, serve, useEmptyProfile, useSession } from "./support.ts";
@@ -196,7 +196,8 @@ test("for merged models, the one picked by the level is checked and sent, and of
   };
   const pair = Object.freeze(model("pair", { thinking }));
   connect(cpa.url, ["pair", "pair-thinking"]);
-  await send(pair, HIGH);
+  // A reply under another name would not count as one of the current model.
+  expect((await send(pair, HIGH)).message?.model).toBe("pair");
   await send(pair, { ...HIGH, disableReasoning: true });
   await send(pair, { ...HIGH, forceReasoningOff: true });
   await send(pair);
@@ -210,6 +211,35 @@ test("for merged models, the one picked by the level is checked and sent, and of
   const { error } = await send(pair, HIGH);
   expect(error?.message).toContain("does not contain this model");
   expect(cpa.paths()).toEqual(sent);
+});
+
+test("every request of a reply asks the chosen model of a pair, and no other address is ever changed", async () => {
+  const replies = [
+    [event([{ text: "One" }], { finishReason: "CONTINUATION", continuationToken: "token-1" })],
+    [event([{ text: ", two" }]), DONE],
+  ];
+  await using cpa = serveGemini(() => sse(...(replies.shift() ?? [])));
+  connect(cpa.url, ["pair-thinking"]);
+  const effortRouting = { off: "pair", low: "pair-thinking", high: "pair-thinking" };
+  const thinking = { mode: "google-level", efforts: ["low", "high"], effortRouting };
+  expect((await send(model("pair", { thinking }), HIGH)).message).toMatchObject({
+    ...{ stopReason: "stop", model: "pair", content: [{ text: "One, two" }] },
+  });
+  expect(cpa.paths()).toEqual([pathOf("pair-thinking"), pathOf("pair-thinking")]);
+
+  const baseUrl = `${cpa.url}/v1beta`;
+  const ask = askFor("other", { ...model("pair"), baseUrl }, fetch);
+  for (const address of [
+    `${baseUrl}/models/pair:generateContent`,
+    `${baseUrl}/models/pair:streamGenerateContent?alt=sse&more=1`,
+    `${baseUrl}/models/pairs:streamGenerateContent?alt=sse`,
+    `${cpa.url}/v1/models/pair:streamGenerateContent?alt=sse`,
+  ]) {
+    session.notices.length = 0;
+    await expect(ask(address)).rejects.toThrow("so nothing was sent");
+    expect(session.notices).toHaveLength(1);
+  }
+  expect(cpa.requests).toHaveLength(2);
 });
 
 test("tools, their calls and their results are sent in the form of Gemini", async () => {

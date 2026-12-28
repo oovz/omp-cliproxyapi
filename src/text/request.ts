@@ -16,6 +16,9 @@ export const requestText = {
   unsafeModelId:
     'With Google Gemini the model ID is part of the request address. The ID of this model would change that address, so nothing was sent. Give the model another alias in CLIProxyAPI, without "?", "#", "%", a backslash, or a part that is only "." or "..".',
 
+  unexpectedAddress:
+    "OMP built the address of a Google Gemini request in a way that this version of omp-cliproxyapi does not know, so nothing was sent. Update omp-cliproxyapi, or run /cpa routing off.",
+
   noWebSearch:
     "This version of omp-cliproxyapi cannot search the web through CLIProxyAPI, so nothing was sent to it. Choose another search service in the OMP settings.",
   noImages:
