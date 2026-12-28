@@ -98,7 +98,8 @@ async function fetchFor(
   } catch (error) {
     // The command that replaced this one asks for itself.
     signal.throwIfAborted();
-    if (isKeyRejection(error)) await stopAfterRejection(connection, error);
+    // If the old list cannot be deleted, the message below says that it is still in use.
+    if (isKeyRejection(error)) await stopAfterRejection(connection, error).catch(() => {});
     const reason = error instanceof OwnersMissing ? new Refusal(routingText.noOwners(error.reason)) : error;
     throw new Refusal(routingText.notChanged(describeFailure(ctx, reason)));
   }
