@@ -6,7 +6,7 @@ import { ENHANCED_CATALOG } from "../bench/proxy.ts";
 import type { RpcSession } from "../drivers/rpc.ts";
 import { scenario } from "../runner/scenario.ts";
 import { PROTOCOL_CASES, pathOf } from "./protocol-cases.ts";
-import { CONFIG, notices, signIn } from "./support.ts";
+import { CONFIG, notices, signIn, statusOf } from "./support.ts";
 
 const IMAGE = {
   mimeType: "image/png",
@@ -119,14 +119,13 @@ const select = (id: string) => ["--model", `cliproxyapi/${id}`];
 
 /** What `/cpa status` says about the limits of the current model, by label. */
 async function limits(rpc: RpcSession): Promise<Record<string, string | undefined>> {
-  const [text = ""] = notices((await rpc.prompt("/cpa status")).frames);
-  const lines = text.split("\n").map((line) => line.split(/: (.*)/s, 2));
-  const found: Record<string, string | undefined> = Object.fromEntries(lines);
-  return Object.fromEntries(
-    Object.entries({ window: "Context window", output: "Output limit", input: "Input types" })
-      .concat([["levels", "Thinking levels"]])
-      .map(([name, label]) => [name, found[label]]),
-  );
+  const status = await statusOf(rpc);
+  return {
+    window: status["Context window"],
+    output: status["Output limit"],
+    input: status["Input types"],
+    levels: status["Thinking levels"],
+  };
 }
 
 /** Change what CLIProxyAPI announces about some models. */

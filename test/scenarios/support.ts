@@ -193,6 +193,13 @@ export const history = ({ requests }: Pick<Bench["proxy"], "requests">) => reque
 /** Run a command of the extension and return what it told the user, one text for each notice. The result comes last. */
 export const command = async (rpc: RpcSession, text: string) => notices((await rpc.prompt(text)).frames);
 
+/** What `/cpa status` says about each subject, by its label and in the order shown. A line without a label is one itself. */
+export async function statusOf(rpc: RpcSession): Promise<Record<string, string>> {
+  const [text = ""] = await command(rpc, "/cpa status");
+  const lines = text.split("\n").map((line) => line.split(/: (.*)/s, 2));
+  return Object.fromEntries(lines.map(([label = "", state = ""]) => [label, state]));
+}
+
 /** Change the address to that of the port `team`, and the key to the second one. */
 export async function moveToTeam(rpc: RpcSession, bench: Bench) {
   rpc.onDialog(WHICH_KEY, { value: NEW });
