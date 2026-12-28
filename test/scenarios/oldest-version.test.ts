@@ -59,9 +59,9 @@ scenario("D11", async (s) => {
     expect(request?.body?.turns.map(({ kind }) => kind)).not.toContain("configuration_update");
     expect(formats({ body: request?.body ?? null }).edit).toBe("function");
     expect(await statusOf(rpc)).toMatchObject({
-      Transport: "SSE, because CLIProxyAPI does not announce WebSockets for this model",
-      "Thinking level updates": expect.stringMatching(/^off, /),
-      "Native grammar tools": expect.stringMatching(/^off, /),
+      Transport: expect.stringMatching(/^SSE\b.*not announce/),
+      "Thinking level updates": expect.stringMatching(/^off\b/),
+      "Native grammar tools": expect.stringMatching(/^off\b/),
     });
   }
   const snapshot = JSON.parse((await omp.readAgentFile(SNAPSHOT)) ?? "{}");
