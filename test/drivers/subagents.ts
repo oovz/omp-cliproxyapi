@@ -41,7 +41,7 @@ let teams = 0;
  *
  * Install the team, let the mock upstream answer through `reply`, and send `prompt` as the user. The main
  * model then starts all subagents in one tool call, which ends when the last one is finished. No subagent
- * gets an answer before all of them have asked, so they really are simultaneous.
+ * asks before all of them exist, or gets an answer before all have asked, so they really are simultaneous.
  *
  * Provider hooks always run on the main thread, so a hook cannot tell where a subagent lives. `placements`
  * asks the subagent sessions themselves.
@@ -92,17 +92,21 @@ export class SubagentTeam {
     await writePlugin(
       plugin,
       `${agent}-witness`,
-      `import { appendFileSync } from "node:fs";
+      `import { appendFileSync, readFileSync } from "node:fs";
+      const sightings = ${JSON.stringify(team.#sightings)};
       const level = ${JSON.stringify(options.thenThinking ?? null)};
       export default (pi) => {
         const isMember = (ctx) => ctx.agent.name === ${JSON.stringify(agent)};
-        pi.on("session_start", (_event, ctx) => {
+        pi.on("session_start", async (_event, ctx) => {
           if (!isMember(ctx)) return;
-          appendFileSync(${JSON.stringify(team.#sightings)}, JSON.stringify({
+          appendFileSync(sightings, JSON.stringify({
             agent: ctx.agent.id,
             sessionId: ctx.sessionManager.getSessionId(),
             mainThread: Bun.isMainThread,
           }) + "\\n");
+          // OMP waits for this before the first request. A subagent that is refused at once would otherwise
+          // be gone before the last one starts, and then none of them needs a worker thread.
+          while (readFileSync(sightings, "utf8").split("\\n").length <= ${options.count}) await Bun.sleep(20);
         });
         // OMP waits for this before it runs the tool, so the next request already has the new level.
         if (level) pi.on("tool_call", (_event, ctx) => {
