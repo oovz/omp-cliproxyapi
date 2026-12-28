@@ -381,6 +381,20 @@ scenario("D5", "a second main session in the same process does not double anythi
   // Every selection is recorded in its conversation.
   expect(await recorded(second)).toEqual([...before[1], "cliproxyapi/acme/coder"]);
   expect(await recorded(first)).toEqual(before[0]);
+  // An editor shows no notices, so OMP writes them to its log, with a delay.
+  const shown = async () => {
+    const logs = new Bun.Glob(".omp/logs/*.log").scan({ cwd: omp.home, absolute: true, dot: true });
+    const texts = await Promise.all((await Array.fromAsync(logs)).map((path) => Bun.file(path).text()));
+    const lines = texts.join("\n").split("\n");
+    return lines.filter((line) => line.includes("ACP extension notification"));
+  };
+  while (!(await shown()).some((line) => line.includes("The model list is up to date.")))
+    await Bun.sleep(100);
+  // Neither session said anything else, so the closed one did not react to the new list at all.
+  expect(await shown()).toEqual([
+    expect.stringContaining("CLIProxyAPI changed acme/coder."),
+    expect.stringContaining("The model list is up to date."),
+  ]);
 });
 
 /** Both ways to see the status, which must not ask anybody anything. */
