@@ -4,6 +4,7 @@ import { gemini } from "../protocols/gemini.ts";
 import { messages } from "../protocols/messages.ts";
 import type { Protocol } from "../protocols/protocol.ts";
 import { responses } from "../protocols/responses.ts";
+import { type Announced, positiveInteger, validAnnounced } from "./announced.ts";
 import { readFlags } from "./flags.ts";
 import type { CatalogModel, Catalogs } from "./request.ts";
 import type { SnapshotRows } from "./snapshot.ts";
@@ -30,7 +31,11 @@ export function describeCatalogs({ enhanced, ownership }: Catalogs): {
     if (visibility !== "list" || typeof slug !== "string" || !slug) continue;
     const protocol = protocolOf(slug);
     models.push(modelRow(slug, model, protocol));
-    rows[slug] = { api: protocol.api, ...readFlags(model) };
+    const announced = readAnnounced(model);
+    rows[slug] = {
+      ...{ api: protocol.api, ...readFlags(model) },
+      ...(Object.keys(announced).length > 0 ? { announced } : {}),
+    };
   }
   return { models, rows };
 }
@@ -50,11 +55,10 @@ function protocolsByOwner(ownership: CatalogModel[] = []): (id: string) => Proto
 
 /** Translate one catalog row for OMP. Limits and levels are what CLIProxyAPI announces, not tested facts. */
 export function modelRow(id: string, model: CatalogModel, protocol: Protocol): ModelRow {
-  const contextWindow = positiveInteger(model.context_window) ?? DEFAULT_CONTEXT_WINDOW;
+  const { maxTokens, input: kinds = [], ...announced } = readAnnounced(model);
+  const contextWindow = announced.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
   const maxContextWindow = positiveInteger(model.max_context_window) ?? 0;
-  const maxTokens = positiveInteger(model.max_tokens);
-  const modalities = Array.isArray(model.input_modalities) ? model.input_modalities : [];
-  const input = (["text", "image"] as const).filter((kind) => modalities.includes(kind));
+  const input = (["text", "image"] as const).filter((kind) => kinds.includes(kind));
   const thinking = thinkingLevels(model, protocol);
   return {
     id,
@@ -91,5 +95,9 @@ function thinkingLevels(model: CatalogModel, { thinking }: Protocol): ProviderMo
   } as ProviderModelConfig["thinking"];
 }
 
-const positiveInteger = (value: unknown) =>
-  Number.isSafeInteger(value) && (value as number) > 0 ? (value as number) : undefined;
+const readAnnounced = (model: CatalogModel): Announced =>
+  validAnnounced({
+    contextWindow: model.context_window,
+    maxTokens: model.max_tokens,
+    input: model.input_modalities,
+  });

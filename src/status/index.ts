@@ -4,6 +4,7 @@ import { connectionStatus } from "./connection.ts";
 import { grammarToolsStatus } from "./grammar-tools.ts";
 import { hostStatus } from "./host.ts";
 import { instructionsStatus } from "./instructions.ts";
+import { limitsStatus } from "./limits.ts";
 import { modelListStatus } from "./model-list.ts";
 import { protocolStatus } from "./protocol.ts";
 import { routingStatus } from "./routing.ts";
@@ -19,6 +20,7 @@ const ITEMS: readonly StatusItem[] = [
   routingStatus,
   protocolStatus,
   // What OMP does with the current model
+  limitsStatus,
   instructionsStatus,
   cacheStatus,
   grammarToolsStatus,

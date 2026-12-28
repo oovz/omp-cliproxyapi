@@ -4,10 +4,17 @@ import type { RoutingMode } from "../connection/current.ts";
 import { readConfig } from "../profile/config.ts";
 import { profileFile, replaceFile } from "../profile/files.ts";
 import { Refusal } from "../refusal.ts";
+import type { Announced } from "./announced.ts";
 import { areFlags, type Flags } from "./flags.ts";
 
 /** What must be known to send a request to a model. */
-export type SnapshotRow = { api: string } & Flags;
+export type SnapshotRow = { api: string } & Flags & {
+    /**
+     * For the comparison in the status only. Its content is not checked here, because a damaged one must not
+     * make the snapshot unusable. Read it with `validAnnounced`.
+     */
+    announced?: Announced;
+  };
 
 /** By full model ID. */
 export type SnapshotRows = Record<string, SnapshotRow>;

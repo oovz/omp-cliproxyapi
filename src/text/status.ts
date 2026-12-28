@@ -32,6 +32,20 @@ export const statusText = {
       'unclear, because the model list names another protocol, so nothing is sent. Choose the model again with /model. If "modelOverrides" in the OMP model settings contains "api", remove it',
   },
 
+  limits: {
+    /** Stands for all of them if the current model is not ours. */
+    label: "Limits and input types",
+    window: "Context window",
+    output: "Output limit",
+    input: "Input types",
+    levels: "Thinking levels",
+    unknown: "unknown",
+    tokens: (count: number) => `${count.toLocaleString("en-US")} tokens`,
+    notSent: (limit: string) => `${limit}, only for OMP itself. Requests name no limit`,
+    noLevels: "none to choose from",
+    differs: (announced: string) => `. CLIProxyAPI announces ${announced}`,
+  },
+
   instructions: {
     label: "Developer instructions",
     developer: "on, system instructions are sent as developer messages",
