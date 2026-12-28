@@ -5,6 +5,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pinnedDownload, releaseCacheDir } from "../drivers/download.ts";
+import { toolEnvironment } from "../drivers/process.ts";
 import { listen } from "./http.ts";
 
 /** Release archives by version, with the digests GitHub publishes for them. */
@@ -45,7 +46,11 @@ export function releaseAsset(version: CpaVersion, platform: string, arch: string
 }
 
 async function run(command: string, args: string[]): Promise<void> {
-  const child = spawn(command, args, { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
+  const child = spawn(command, args, {
+    env: toolEnvironment(),
+    stdio: ["ignore", "ignore", "pipe"],
+    windowsHide: true,
+  });
   let errors = "";
   child.stderr.on("data", (chunk) => {
     errors += chunk;

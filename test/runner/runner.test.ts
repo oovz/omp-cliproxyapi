@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { REPOSITORY } from "../drivers/candidate.ts";
 import { temporaryDirectory } from "../drivers/fixtures.ts";
+import { toolEnvironment } from "../drivers/process.ts";
 import { type Outcome, requiredOn, type ScenarioDefinition, select } from "./plan.ts";
 import { runScenarios } from "./run.ts";
 
@@ -116,6 +117,7 @@ test.each([
   [["--all", "--sha512", "0"]],
 ])("the command refuses %j before running anything", async (args) => {
   const child = Bun.spawn([process.execPath, join(REPOSITORY, "test/runner/cli.ts"), ...args], {
+    env: toolEnvironment(),
     stdout: "pipe",
     stderr: "pipe",
   });
