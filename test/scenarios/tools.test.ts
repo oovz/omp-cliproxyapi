@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type Bench, type Channel, startBench } from "../bench/index.ts";
 import { ENHANCED_CATALOG } from "../bench/proxy.ts";
-import type { Reply, ToolCall } from "../bench/upstream.ts";
+import type { Reply, ToolCall, UpstreamRecord } from "../bench/upstream.ts";
 import type { RpcFrame, RpcSession } from "../drivers/rpc.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
 import { signIn } from "./support.ts";
@@ -206,7 +206,7 @@ interface Cancellation {
   /** Resolves when it is time to cancel. */
   moment(conversation: Conversation): Promise<unknown>;
   /** What became of every request, as the upstream sees it. */
-  outcomes: string[];
+  outcomes: UpstreamRecord["outcome"][];
   /** Tools that ran. */
   ran: string[];
   /** What they wrote. */
