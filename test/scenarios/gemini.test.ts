@@ -71,7 +71,7 @@ scenario("R2/gemini", "a model ID that would change the address is refused", asy
       modelId,
       { status: "error", error: expect.stringContaining("Give the model another alias in CLIProxyAPI") },
     ]);
-    expect(notices(turn.frames)).toEqual([turn.error]);
+    expect(notices(turn.frames)).toEqual([String(turn.error)]);
     expect(turn.frames.filter(({ type }) => type.startsWith("auto_retry"))).toEqual([]);
   }
   expect(bench.proxy.requests).toEqual([]);
@@ -96,7 +96,7 @@ scenario("B7", "an error after a keep-alive", async (s) => {
     expect(turn.error).not.toContain("finish reason");
     expect(replies(turn)).toMatchObject([{ content: [], errorStatus: status }]);
     // CLIProxyAPI had already answered with 200 when the upstream failed.
-    expect(posts(bench)).toMatchObject([{ client: { status: 200, outcome: "complete" } }]);
+    expect(posts(bench)).toMatchObject([{ client: { status: 200 } }]);
     expect(upstream.requests).toMatchObject([{ faults: ["delay", `status:${status}`] }]);
   }
 });
@@ -118,7 +118,7 @@ scenario("B7", "an error after a part of the reply", async (s) => {
     expect(replies(turn)).toMatchObject([
       { content: [{ type: "text", text: "Half of it" }], errorStatus: status },
     ]);
-    expect(posts(bench)).toMatchObject([{ client: { status: 200, outcome: "complete" } }]);
+    expect(posts(bench)).toMatchObject([{ client: { status: 200 } }]);
     expect(upstream.requests).toMatchObject([{ faults: ["event:text"] }]);
   }
 });

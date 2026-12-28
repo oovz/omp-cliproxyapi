@@ -1,16 +1,18 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { deltaText, json, readStream, send } from "./client.ts";
-import { type Bench, startBench } from "./index.ts";
+import { type Bench, DEFAULT_CHANNELS, startBench } from "./index.ts";
 import { ENHANCED_CATALOG, OWNERSHIP_CATALOG } from "./proxy.ts";
 
 const CODEX = "acme/coder";
 const CHAT = "acme/writer";
+const GEMINI = "acme/gem";
 const PROMPT = "prompt-marker-4711";
 const INSTRUCTIONS = "instruction-marker-4712";
 
 let bench: Bench;
 beforeAll(async () => {
   bench = await startBench({
+    channels: [...DEFAULT_CHANNELS, { kind: "gemini", models: [{ name: "gemini-test", alias: GEMINI }] }],
     probe: ({ body }) => ({ prompts: JSON.stringify(body).split(PROMPT).length - 1 }),
   });
 }, 120_000);
@@ -63,6 +65,7 @@ describe("normal operation", () => {
   test.each([
     [CODEX, "codex", "gpt-6.1-sol"],
     [CHAT, "chat", "kimi-k2"],
+    [GEMINI, "gemini", "gemini-test"],
   ] as const)("%s answers a direct request to CLIProxyAPI", async (model, kind, upstreamModel) => {
     bench.upstreams[kind].enqueue({ text: "forty-two" });
     const reply = await readStream(
@@ -76,7 +79,10 @@ describe("normal operation", () => {
     const received = only(bench.upstreams[kind].requests);
     expect(received.body?.model).toBe(upstreamModel);
     // The channel credential goes upstream, never the client key.
-    expect(received.keys).toEqual({ authorization: kind === "chat" ? "channel:moonshot" : "channel:codex" });
+    expect(received.keys).toEqual({
+      [kind === "gemini" ? "x-goog-api-key" : "authorization"]:
+        `channel:${kind === "chat" ? "moonshot" : kind}`,
+    });
     expect(received.outcome).toBe("complete");
     expect(bench.proxy.requests).toEqual([]);
   });
@@ -95,6 +101,7 @@ describe("normal operation", () => {
   test.each([
     [CODEX, "codex"],
     [CHAT, "chat"],
+    [GEMINI, "gemini"],
   ] as const)("%s calls a function and receives its result", async (model, kind) => {
     bench.upstreams[kind].respond(({ record }) =>
       record.body?.turns.some((turn) => /output|result/.test(turn.kind))
@@ -179,6 +186,7 @@ describe("upstream faults", () => {
   test.each([
     [CODEX, "codex"],
     [CHAT, "chat"],
+    [GEMINI, "gemini"],
   ] as const)("%s: a status reaches the client after one upstream request", async (model, kind) => {
     for (const status of [429, 503, 403]) {
       bench.reset();
@@ -195,6 +203,7 @@ describe("upstream faults", () => {
   test.each([
     [CODEX, "codex"],
     [CHAT, "chat"],
+    [GEMINI, "gemini"],
   ] as const)("%s: the stream breaks at the chosen point", async (model, kind) => {
     const upstream = bench.upstreams[kind];
     const tools = [{ name: "lookup", arguments: { city: "Oslo" } }];
@@ -223,6 +232,7 @@ describe("upstream faults", () => {
   test.each([
     ["codex", "/responses"],
     ["chat", "/chat/completions"],
+    ["gemini", "/v1beta/models/any:streamGenerateContent?alt=sse"],
   ] as const)("the %s upstream really drops the connection", async (kind, path) => {
     const { url } = bench.upstreams[kind];
     const body = { model: "any", stream: true };
@@ -233,6 +243,18 @@ describe("upstream faults", () => {
     expect(midway.events.length).toBeGreaterThan(0);
     expect(await readStream(await send(url, path, "any", body))).toMatchObject({ broken: true, events: [] });
     await expect(send(url, path, "any", body)).rejects.toThrow();
+  });
+
+  test("a Gemini reply can end with an error inside the stream", async () => {
+    const { url } = bench.upstreams.gemini;
+    bench.upstreams.gemini.enqueue({ text: "abcdef", event: { after: "first-text", body: { error: "x" } } });
+    const path = "/v1beta/models/any:streamGenerateContent?alt=sse";
+    const { events, broken } = await readStream(await send(url, path, "any", {}));
+    expect(events).toMatchObject([
+      { candidates: [{ content: { parts: [{ text: "abc" }] } }] },
+      { error: "x" },
+    ]);
+    expect([broken, only(bench.upstreams.gemini.requests).faults]).toEqual([false, ["event:first-text"]]);
   });
 
   test("a reply waits before its headers or in the middle", async () => {
@@ -317,7 +339,7 @@ describe("observing proxy", () => {
     });
     const edited = await json(catalog());
     expect(edited.models.map((model: { slug: string }) => model.slug)).toEqual([CHAT]);
-    expect((await json(catalog())).models).toHaveLength(2);
+    expect((await json(catalog())).models).toHaveLength(3);
 
     const data = [{ id: CODEX, object: "model", owned_by: "anthropic" }];
     bench.proxy.inject({ path: OWNERSHIP_CATALOG, respond: { body: { object: "list", data } } });
