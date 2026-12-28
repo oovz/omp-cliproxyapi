@@ -221,6 +221,18 @@ test("an open WebSocket gets nothing more once the connection changed", async ()
   expect([kinds(cpa), cpa.messages.length]).toEqual([["handshake"], 2]);
 });
 
+test("after a change of the address with the same key, an open WebSocket is not used again", async () => {
+  await using old = await serve();
+  await using current = await serve();
+  connect(old.url);
+  const options = conversation();
+  await send(options);
+  connect(current.url);
+  expect(await send(options)).toMatchObject({ stopReason: "stop" });
+  expect([kinds(old), old.messages.length]).toEqual([["handshake"], 1]);
+  expect([kinds(current), current.messages.length]).toEqual([["handshake"], 1]);
+});
+
 test("what an extension of the user changes in a message is still sent", async () => {
   await using cpa = await serve();
   connect(cpa.url);

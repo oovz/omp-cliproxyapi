@@ -11,7 +11,7 @@ import { requireConnection } from "../../src/connection/current.ts";
 import { createBinding } from "../../src/profile/binding.ts";
 import { updateConfig } from "../../src/profile/config.ts";
 import { registerProvider } from "../../src/provider/index.ts";
-import { CONFIG, catalog, KEY, OTHER_KEY, SNAPSHOT, serve, useEmptyProfile } from "./support.ts";
+import { CONFIG, catalog, KEY, OTHER_KEY, SNAPSHOT, serve, useEmptyProfile, useSession } from "./support.ts";
 
 // `/cpa url <address>` and `/cpa key` with OMP's own credential store and model registry. Only the interface
 // is a stand-in: it answers the questions and collects what the user is told.
@@ -23,6 +23,7 @@ afterEach(async () => {
   for (const undo of stack.splice(0).toReversed()) await undo();
 });
 const profile = useEmptyProfile();
+const session = useSession();
 
 const KEEP = "Keep the current key";
 const NEW = "Enter a new key";
@@ -71,7 +72,20 @@ async function connected(root: string, saved: Login = login(KEY)) {
     return { asked, told, result: told.at(-1) ?? "" };
   };
   const logins = () => storage.credentials.list("cliproxyapi").map(({ credential }) => credential);
-  return { run, logins, storage };
+  /** Do something in the moment in which the next command has saved its change and OMP has no new list yet. */
+  const afterSaving = (action: () => Promise<unknown>) => {
+    const refresh = modelRegistry.refreshDiscoverableProviders.bind(modelRegistry);
+    modelRegistry.refreshDiscoverableProviders = async (...args) => {
+      modelRegistry.refreshDiscoverableProviders = refresh;
+      await action();
+      return refresh(...args);
+    };
+  };
+  const api = (id: string) =>
+    modelRegistry.getProviderModels("cliproxyapi").find((model) => model.id === id)?.api as
+      | string
+      | undefined;
+  return { run, logins, storage, afterSaving, api };
 }
 
 const LIST = "/v1/models?client_version=pi";
@@ -193,4 +207,98 @@ test("a key that another process saved meanwhile is the one that is kept", async
   const { result } = await run(`url ${next.url}`, { choice: KEEP });
   expect(next.requests).toEqual([sent(LIST, OTHER_KEY)]);
   expect(result).toStartWith(`Connected to ${next.url}.`);
+});
+
+// A change of the connection and `/cpa routing` at the same time, in the same process.
+
+const OWNERS = "/v1/models";
+const owned = () => Response.json({ data: [{ id: "a", owned_by: "moonshot" }] });
+const answer = (path: string) => (path === OWNERS ? owned() : catalog("a"));
+
+/** CLIProxyAPI that waits before it answers the first request that `matches`. */
+function serveHeld(matches: (path: string, key: string | null) => boolean) {
+  const asked = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  let isHeld = false;
+  const cpa = serve(async (path, request) => {
+    if (!isHeld && matches(path, request.headers.get("authorization"))) {
+      isHeld = true;
+      asked.resolve();
+      await release.promise;
+    }
+    return answer(path);
+  });
+  return Object.assign(cpa, { asked: asked.promise, release: () => release.resolve() });
+}
+
+/** The settings, the saved list and what OMP offers all belong to `root` with `key` and to this routing. */
+function expectInUse({ api }: { api(id: string): unknown }, root: string, key: string, isOn: boolean) {
+  const connection = requireConnection(key);
+  const protocol = isOn ? "openai-completions" : "openai-responses";
+  expect(connection).toMatchObject({ root, mode: isOn ? "family" : "default" });
+  expect(profile.json(SNAPSHOT)).toMatchObject({
+    ...{ digest: connection.digest, mode: connection.mode },
+    rows: { a: { api: protocol } },
+  });
+  expect(api("a")).toBe(protocol);
+  // Every result was shown by the command it belongs to.
+  expect(session.notices).toEqual([]);
+}
+
+test.each<["key" | "url", string]>([
+  ["key", OTHER_KEY],
+  ["url", KEY],
+])("a change of the %s that is saved first stops a change of routing", async (name, key) => {
+  await using old = serveHeld((path) => path === OWNERS);
+  await using next = serve(answer);
+  const host = await connected(old.url);
+  await host.run("refresh");
+  const root = name === "key" ? old.url : next.url;
+  const on = host.run("routing on");
+  await old.asked;
+  const { told } = await host.run(name === "key" ? "key" : `url ${root}`, { choice: KEEP, key });
+  expect(told).toEqual([`Checking ${root}...`, `Connected to ${root}. 1 model is available.`]);
+  old.release();
+  expect((await on).told).toEqual([
+    expect.stringMatching(/^Routing by model owner was not changed\. The connection or its settings changed/),
+  ]);
+  expectInUse(host, root, key, false);
+  // The list that confirmed the connection was not requested again.
+  const confirmed =
+    name === "key" ? old.requests.filter((request) => request.key?.includes(key)) : next.requests;
+  expect(confirmed).toEqual([sent(LIST, key)]);
+});
+
+test("a change of routing that is saved first stops a change of the key", async () => {
+  await using cpa = serveHeld((_path, key) => key === `Bearer ${OTHER_KEY}`);
+  const host = await connected(cpa.url);
+  await host.run("refresh");
+  const change = host.run("key", { key: OTHER_KEY });
+  await cpa.asked;
+  expect((await host.run("routing on")).result).toStartWith("Routing by model owner: on");
+  cpa.release();
+  expect((await change).result).toContain("changed while this one was being checked");
+  expect(host.logins()).toEqual([login(KEY)]);
+  expectInUse(host, cpa.url, KEY, true);
+});
+
+test.each([
+  ["routing on", "key"],
+  ["key", "routing on"],
+])("after /cpa %s was saved, /cpa %s builds on it and both succeed", async (first, second) => {
+  await using cpa = serve(answer);
+  const host = await connected(cpa.url);
+  await host.run("refresh");
+  const results: Record<string, string[]> = {};
+  const run = async (input: string) => {
+    results[input] = (await host.run(input, { key: OTHER_KEY })).told;
+  };
+  host.afterSaving(() => run(second));
+  await run(first);
+  expect(results).toEqual({
+    key: [`Checking ${cpa.url}...`, `Connected to ${cpa.url}. 1 model is available.`],
+    "routing on": [expect.stringMatching(/^Routing by model owner: on\n/)],
+  });
+  expect(host.logins()).toEqual([login(OTHER_KEY)]);
+  expectInUse(host, cpa.url, OTHER_KEY, true);
 });

@@ -27,5 +27,5 @@ export const requestText = {
     "The API key was rejected when OMP opened a WebSocket to CLIProxyAPI, so the message was not sent. Run /cpa key to enter another one.",
   handshakeDenied: `Access was refused when OMP opened a WebSocket to CLIProxyAPI (HTTP 403), so the message was not sent. Check the permissions of the key and any proxy in front of CLIProxyAPI. To use SSE for the next messages, turn off ${WEBSOCKET_SETTING} in the OMP settings. That also affects other providers.`,
   handshakeRedirected:
-    "The CLIProxyAPI address redirects WebSockets to another address, so the message was not sent. Redirects are not followed, to protect the key. Run /cpa url to enter the final address.",
+    "The CLIProxyAPI address redirects WebSockets to another address, so the message was not sent. Redirects are not followed, to protect the key. Run /cpa url with the final address.",
 };
