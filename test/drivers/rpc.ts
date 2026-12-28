@@ -74,10 +74,14 @@ export class RpcSession implements AsyncDisposable {
   /** Send user input, including slash commands, and wait until OMP has finished with it. */
   async prompt(
     message: string,
-    { timeout = DEFAULT_TIMEOUT_MS }: { timeout?: number } = {},
+    {
+      timeout = DEFAULT_TIMEOUT_MS,
+      images,
+    }: { timeout?: number; images?: { data: string; mimeType: string }[] } = {},
   ): Promise<RpcTurn> {
     const from = this.frames.length;
-    const id = this.#send({ type: "prompt", message });
+    const attached = images?.map((image) => ({ type: "image", ...image }));
+    const id = this.#send({ type: "prompt", message, ...(attached ? { images: attached } : {}) });
     const isLocal = (frame: RpcFrame) =>
       frame.type === "response" &&
       frame.id === id &&

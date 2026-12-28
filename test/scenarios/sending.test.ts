@@ -8,10 +8,10 @@ import { CONFIG, signIn } from "./support.ts";
 /** OMP starts work of its own after a reply. Whatever it sends would arrive within this time. */
 const SETTLE_MS = 1_500;
 
-async function start(s: Scenario, { channel, model, routeByModelFamily }: ProtocolCase, settings = {}) {
+async function start(s: Scenario, { channel, model, owners }: ProtocolCase, settings = {}) {
   const bench = await s.use(startBench({ channels: [channel] }));
   const omp = await s.omp({ settings });
-  await omp.writeAgentFile(CONFIG, JSON.stringify({ routeByModelFamily }));
+  await omp.writeAgentFile(CONFIG, JSON.stringify({ routeByModelFamily: owners.length > 0 }));
   return { bench, omp, args: ["--model", `cliproxyapi/${model}`] };
 }
 
