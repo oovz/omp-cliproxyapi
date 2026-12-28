@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import type { Bench } from "../bench/index.ts";
-import type { OmpProfile } from "../drivers/index.ts";
+import type { OmpProfile, RpcFrame } from "../drivers/index.ts";
 
 /** Files of the extension in the agent directory. */
 export const CONFIG = "omp-cliproxyapi.json";
@@ -87,3 +87,7 @@ export async function requested(bench: Bench, count: number) {
     await Bun.sleep(20);
   }
 }
+
+/** What the user was told while OMP wrote these frames. */
+export const notices = (frames: RpcFrame[]): string[] =>
+  frames.filter(({ method }) => method === "notify").map(({ message }) => String(message));

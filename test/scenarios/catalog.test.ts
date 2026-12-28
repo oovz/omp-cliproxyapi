@@ -3,9 +3,9 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { type Bench, startBench } from "../bench/index.ts";
 import { ENHANCED_CATALOG, type Injection, OWNERSHIP_CATALOG } from "../bench/proxy.ts";
-import type { OmpProfile, RpcFrame, RpcSession } from "../drivers/index.ts";
+import type { OmpProfile, RpcSession } from "../drivers/index.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
-import { ageModels, CONFIG, SNAPSHOT, signIn, wrapped } from "./support.ts";
+import { ageModels, CONFIG, notices, SNAPSHOT, signIn, wrapped } from "./support.ts";
 
 const select = (id: string) => ["--model", `cliproxyapi/${id}`];
 /** Time for anything OMP or the extension might still send. */
@@ -13,9 +13,6 @@ const SETTLE_MS = 2_000;
 
 const GET = { method: "GET", path: expect.stringMatching(ENHANCED_CATALOG) };
 const POST = { method: "POST", path: "/v1/responses" };
-
-const notices = (frames: RpcFrame[]) =>
-  frames.filter(({ method }) => method === "notify").map(({ message }) => String(message));
 
 /** The first notice of a new session, which can still be starting. */
 async function firstNotice(rpc: RpcSession): Promise<string> {
