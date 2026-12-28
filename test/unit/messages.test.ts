@@ -232,7 +232,7 @@ test("cancelling stays a cancellation", async () => {
   const cancel = new AbortController();
   await using cpa = serve(() => {
     cancel.abort();
-    return Bun.sleep(5_000).then(() => reply("Too late"));
+    return new Promise<Response>(() => {});
   });
   connect(cpa.url);
   const { message, resolved } = await send(model(), { signal: cancel.signal });

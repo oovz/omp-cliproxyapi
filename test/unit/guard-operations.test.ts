@@ -11,9 +11,11 @@ import { PLACEHOLDER_BASE_URL, PROVIDER_ID } from "../../src/identity.ts";
 import { createBinding } from "../../src/profile/binding.ts";
 import { providerConflict } from "../../src/profile/models-file.ts";
 import { chat } from "../../src/protocols/chat.ts";
+import { messages } from "../../src/protocols/messages.ts";
 import type { Protocol } from "../../src/protocols/protocol.ts";
 import { responses } from "../../src/protocols/responses.ts";
 import { stream } from "../../src/provider/stream.ts";
+import { claudeProtocol } from "../bench/upstream-claude.ts";
 import { type Receiver, startReceiver } from "./receiver.ts";
 import {
   CONFIG,
@@ -31,6 +33,7 @@ import {
 
 const MODEL = "team/coder";
 const CHAT_MODEL = "team/writer";
+const CLAUDE_MODEL = "team/thinker";
 const EFFORTS = { supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }] };
 const LIST = JSON.stringify({ models: [{ slug: MODEL, visibility: "list", ...EFFORTS }] });
 const OWNERS = JSON.stringify({ data: [{ id: MODEL, owned_by: "openai" }] });
@@ -58,11 +61,19 @@ const REPLY = [
   .map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
   .join("");
 
+const CLAUDE_REPLY = claudeProtocol
+  .stream({ model: "upstream", text: "OK", tools: [] })
+  .map(({ data }) => data)
+  .join("");
+
+/** What a message gets if it does not ask for Responses. */
+const REPLIES = { "/chat/completions": CHAT_REPLY, "/messages?beta=true": CLAUDE_REPLY };
+
 /** What a real service would answer, so that a request in the wrong place succeeds instead of failing. */
 function succeed({ method, url = "" }: IncomingMessage, response: ServerResponse) {
   const message = method === "POST";
   response.writeHead(200, { "content-type": message ? "text/event-stream" : "application/json" });
-  if (message) response.end(url.endsWith("/chat/completions") ? CHAT_REPLY : REPLY);
+  if (message) response.end(Object.entries(REPLIES).find(([path]) => url.endsWith(path))?.[1] ?? REPLY);
   else response.end(url.includes("client_version") ? LIST : OWNERS);
 }
 
@@ -98,6 +109,7 @@ function save(baseUrl: string, key: string) {
     rows: {
       [MODEL]: { api: "openai-responses", ...flags },
       [CHAT_MODEL]: { api: "openai-completions", ...flags },
+      [CLAUDE_MODEL]: { api: "anthropic-messages", ...flags },
     },
   });
 }
@@ -109,6 +121,11 @@ interface Operation {
   settings?: object;
   /** Rejects with what the user is told if it fails. */
   run(key?: string): Promise<unknown>;
+}
+
+interface MessageOperation extends Operation {
+  /** Makes OMP's adapter send a corrected request, which belongs to the same message. */
+  rejection: string;
 }
 
 const refresh: Operation = { paths: ["/v1/models?client_version=pi"], run: discoverModels };
@@ -127,11 +144,21 @@ const byOwner = (operation: Operation): Operation => ({
   settings: { routeByModelFamily: true },
 });
 
-const messageTo = (id: string, protocol: Protocol, path: string): Operation => ({
+const messageTo = (
+  id: string,
+  protocol: Protocol,
+  path: string,
+  rejection = 'level "high" not supported, valid levels: low',
+): MessageOperation => ({
   paths: [path],
+  rejection,
   async run(key) {
     const row = modelRow(id, EFFORTS, protocol);
-    const model = buildModel({ ...row, provider: PROVIDER_ID, baseUrl: PLACEHOLDER_BASE_URL } as never);
+    const model = buildModel({
+      ...{ ...row, provider: PROVIDER_ID, baseUrl: PLACEHOLDER_BASE_URL },
+      // OMP adds this to every Messages model of a custom provider.
+      ...(protocol === messages ? { isOAuth: true } : {}),
+    } as never);
     const context = { messages: [{ role: "user" as const, content: "Hello", timestamp: 0 }] };
     const options = { apiKey: key, reasoning: "high" as never };
     const reply = await streamSimple(model, context, options).result();
@@ -143,6 +170,10 @@ const message = messageTo(MODEL, responses, "/v1/responses");
 const MESSAGES = {
   "a message": message,
   "a Chat message": messageTo(CHAT_MODEL, chat, "/v1/chat/completions"),
+  "a Messages message": messageTo(
+    ...([CLAUDE_MODEL, messages, "/v1/messages?beta=true"] as const),
+    "cache_control: Extra inputs are not permitted",
+  ),
 };
 const REFRESHES = { "a refresh": refresh, "a refresh with routing by owner": byOwner(refresh) };
 const SIGN_INS = { "a sign-in": signIn, "a sign-in with routing by owner": byOwner(signIn) };
@@ -238,19 +269,15 @@ test("without a key nothing is sent", async () => {
   expect(service.arrivals).toHaveLength(1);
 });
 
-/** Makes OMP's adapter send a corrected request, which belongs to the same message. */
-const REJECTION = JSON.stringify({
-  error: { message: 'level "high" not supported, valid levels: low', type: "invalid_request_error" },
-});
-
 /** `meanwhile` runs between the first request of a message and the answer that asks for a second one. */
-function rejectOnce(meanwhile: () => void) {
+function rejectOnce({ rejection }: MessageOperation, meanwhile: () => void) {
+  const body = JSON.stringify({ error: { message: rejection, type: "invalid_request_error" } });
   let rejected = false;
   answer = (request, response) => {
     if (rejected) return succeed(request, response);
     rejected = true;
     meanwhile();
-    response.writeHead(400, { "content-type": "application/json" }).end(REJECTION);
+    response.writeHead(400, { "content-type": "application/json" }).end(body);
   };
 }
 
@@ -275,7 +302,7 @@ const CHANGES: [string, () => void, string][] = [
 
 for (const [name, operation] of Object.entries(MESSAGES)) {
   test(`control: ${name} whose first request is rejected sends a second one`, async () => {
-    rejectOnce(() => {});
+    rejectOnce(operation, () => {});
     await operation.run(KEY);
     expect(service.arrivals).toEqual([...expected(operation), ...expected(operation)]);
   });
@@ -283,7 +310,7 @@ for (const [name, operation] of Object.entries(MESSAGES)) {
   test.each(CHANGES)(
     `a connection changed %s stops the second request of ${name}`,
     async (_name, change, reason) => {
-      rejectOnce(change);
+      rejectOnce(operation, change);
       const error = await failure(operation.run(KEY));
       expect(error.message).toContain(reason);
       // For damaged settings the notice also names the path, so the two are not always equal.

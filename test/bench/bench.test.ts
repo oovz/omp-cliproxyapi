@@ -1,16 +1,18 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { deltaText, json, readStream, send } from "./client.ts";
-import { type Bench, startBench } from "./index.ts";
+import { type Bench, DEFAULT_CHANNELS, startBench } from "./index.ts";
 import { ENHANCED_CATALOG, OWNERSHIP_CATALOG } from "./proxy.ts";
 
 const CODEX = "acme/coder";
 const CHAT = "acme/writer";
+const CLAUDE = "acme/thinker";
 const PROMPT = "prompt-marker-4711";
 const INSTRUCTIONS = "instruction-marker-4712";
 
 let bench: Bench;
 beforeAll(async () => {
   bench = await startBench({
+    channels: [...DEFAULT_CHANNELS, { kind: "claude", models: [{ name: "claude-test", alias: CLAUDE }] }],
     probe: ({ body }) => ({ prompts: JSON.stringify(body).split(PROMPT).length - 1 }),
   });
 }, 120_000);
@@ -37,6 +39,7 @@ describe("normal operation", () => {
   test.each([
     [CODEX, "codex", "gpt-6.1-sol"],
     [CHAT, "chat", "kimi-k2"],
+    [CLAUDE, "claude", "claude-test"],
   ] as const)("%s answers a direct request to CLIProxyAPI", async (model, kind, upstreamModel) => {
     bench.upstreams[kind].enqueue({ text: "forty-two" });
     const reply = await readStream(
@@ -50,7 +53,7 @@ describe("normal operation", () => {
     const received = only(bench.upstreams[kind].requests);
     expect(received.body?.model).toBe(upstreamModel);
     // The channel credential goes upstream, never the client key.
-    expect(received.keys).toEqual({ authorization: kind === "chat" ? "channel:moonshot" : "channel:codex" });
+    expect(received.keys).toEqual({ authorization: `channel:${kind === "chat" ? "moonshot" : kind}` });
     expect(received.outcome).toBe("complete");
     expect(bench.proxy.requests).toEqual([]);
   });
@@ -69,6 +72,7 @@ describe("normal operation", () => {
   test.each([
     [CODEX, "codex"],
     [CHAT, "chat"],
+    [CLAUDE, "claude"],
   ] as const)("%s calls a function and receives its result", async (model, kind) => {
     bench.upstreams[kind].respond(({ record }) =>
       record.body?.turns.some((turn) => /output|result/.test(turn.kind))
@@ -160,6 +164,7 @@ describe("upstream faults", () => {
   test.each([
     [CODEX, "codex"],
     [CHAT, "chat"],
+    [CLAUDE, "claude"],
   ] as const)("%s: a status reaches the client after one upstream request", async (model, kind) => {
     for (const status of [429, 503, 403]) {
       bench.reset();
@@ -176,6 +181,7 @@ describe("upstream faults", () => {
   test.each([
     [CODEX, "codex"],
     [CHAT, "chat"],
+    [CLAUDE, "claude"],
   ] as const)("%s: the stream breaks at the chosen point", async (model, kind) => {
     const upstream = bench.upstreams[kind];
     const tools = [{ name: "lookup", arguments: { city: "Oslo" } }];
@@ -204,6 +210,7 @@ describe("upstream faults", () => {
   test.each([
     ["codex", "/responses"],
     ["chat", "/chat/completions"],
+    ["claude", "/v1/messages"],
   ] as const)("the %s upstream really drops the connection", async (kind, path) => {
     const { url } = bench.upstreams[kind];
     const body = { model: "any", stream: true };
@@ -298,7 +305,7 @@ describe("observing proxy", () => {
     });
     const edited = await json(catalog());
     expect(edited.models.map((model: { slug: string }) => model.slug)).toEqual([CHAT]);
-    expect((await json(catalog())).models).toHaveLength(2);
+    expect((await json(catalog())).models).toHaveLength(3);
 
     const data = [{ id: CODEX, object: "model", owned_by: "anthropic" }];
     bench.proxy.inject({ path: OWNERSHIP_CATALOG, respond: { body: { object: "list", data } } });

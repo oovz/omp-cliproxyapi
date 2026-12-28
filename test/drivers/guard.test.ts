@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Bench, startBench } from "../bench/index.ts";
+import { type Bench, DEFAULT_CHANNELS, startBench } from "../bench/index.ts";
 import { ENHANCED_CATALOG } from "../bench/proxy.ts";
 import { CONFIG, ompLogin, SNAPSHOT, signIn } from "../scenarios/support.ts";
 import { OmpProfile } from "./profile.ts";
@@ -13,6 +13,11 @@ const TIMEOUT = 180_000;
 const MODEL = "acme/coder";
 /** Uses Chat Completions while routing by owner is on. */
 const CHAT_MODEL = "acme/writer";
+const CLAUDE_MODEL = "acme/thinker";
+const CHANNELS = [
+  ...DEFAULT_CHANNELS,
+  { kind: "claude" as const, models: [{ name: "claude-test", alias: CLAUDE_MODEL }] },
+];
 const POST = { method: "POST", path: "/v1/responses" };
 const BY_OWNER = JSON.stringify({ routeByModelFamily: true });
 
@@ -23,7 +28,7 @@ const select = { args: ["--model", `cliproxyapi/${MODEL}`] };
 test(
   "keys in the headers of modelOverrides are left out, everything else in them is sent",
   async () => {
-    await using bench = await startBench();
+    await using bench = await startBench({ channels: CHANNELS });
     await using omp = await start();
     const { secondary } = bench.keys;
     const headers = {
@@ -37,7 +42,7 @@ test(
       ...{ baseUrl: `${bench.proxy.url("main")}/v1`, api: "openai-responses", apiKey: "sk-unused-key" },
       models: [{ id: MODEL, reasoning: false, headers }],
     };
-    const modelOverrides = { [MODEL]: { headers }, [CHAT_MODEL]: { headers } };
+    const modelOverrides = { [MODEL]: { headers }, [CHAT_MODEL]: { headers }, [CLAUDE_MODEL]: { headers } };
     const providers = { cliproxyapi: { modelOverrides }, direct };
     await omp.writeAgentFile("models.yml", JSON.stringify({ providers }));
     await omp.writeAgentFile(CONFIG, BY_OWNER);
@@ -47,6 +52,7 @@ test(
     for (const [modelId, path] of [
       [MODEL, "/v1/responses"],
       [CHAT_MODEL, "/v1/chat/completions"],
+      [CLAUDE_MODEL, "/v1/messages?beta=true"],
     ]) {
       bench.reset();
       await rpc.request({ type: "set_model", provider: "cliproxyapi", modelId });
@@ -130,10 +136,15 @@ test.each([
     ...([BY_OWNER, CHAT_MODEL, "/v1/chat/completions"] as const),
     ["/v1/models", "/v1/models?client_version=pi"],
   ],
+  [
+    "routing by owner and Messages",
+    ...([BY_OWNER, CLAUDE_MODEL, "/v1/messages?beta=true"] as const),
+    ["/v1/models", "/v1/models?client_version=pi"],
+  ],
 ] as const)(
   "neither a sign-in nor a message follows a redirect with %s",
   async (_name, config, model, path, lists) => {
-    await using bench = await startBench();
+    await using bench = await startBench({ channels: CHANNELS });
     await using omp = await start();
     if (config) await omp.writeAgentFile(CONFIG, config);
     const main = bench.proxy.url("main");
