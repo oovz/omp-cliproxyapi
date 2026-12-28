@@ -15,6 +15,14 @@ export type ToolCall = { name: string; id?: string } & (
   | { input: string }
 );
 
+export interface Page {
+  title: string;
+  url: string;
+}
+
+/** What the model says it searched for. */
+export const SEARCH_QUERY = "bench query";
+
 export interface Reply {
   /** Any status other than 200 sends `body` instead of a model reply. */
   status?: number;
@@ -24,6 +32,8 @@ export interface Reply {
   /** Defaults to "OK" when there are no tool calls. An empty string gives an empty reply. */
   text?: string;
   tools?: ToolCall[];
+  /** The model searched the web by itself and found this page, which all of its text cites. */
+  search?: Page;
   /** Wait before answering at all. */
   delay?: Delay;
   /** Wait in the middle of a streamed reply. */
@@ -61,6 +71,7 @@ export interface Content {
   model: string;
   text: string;
   tools: (ToolCall & { id: string })[];
+  search?: Page;
 }
 
 /** What a mock needs to know about one upstream protocol. */
@@ -134,7 +145,8 @@ export async function startUpstream(protocol: Protocol, recorder: Recorder): Pro
 
     const model = (body as { model?: string } | undefined)?.model ?? "";
     const tools = (reply.tools ?? []).map((tool) => ({ ...tool, id: tool.id ?? nextId("call") }));
-    const content = { model, tools, text: reply.text ?? (tools.length > 0 ? "" : "OK") };
+    const text = reply.text ?? (tools.length > 0 ? "" : "OK");
+    const content = { model, tools, text, search: reply.search };
     if (!protocol.streams(body)) {
       if (!protocol.whole) throw new Error("This upstream only answers streaming requests");
       if (cut || stall || event) throw new Error("cut, stall and event need a streaming request");

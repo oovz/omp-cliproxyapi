@@ -1,10 +1,18 @@
-import { type Content, type Frame, nextId, outputTokens, type Protocol, textDeltas } from "./upstream.ts";
+import {
+  type Content,
+  type Frame,
+  nextId,
+  outputTokens,
+  type Protocol,
+  SEARCH_QUERY,
+  textDeltas,
+} from "./upstream.ts";
 
 /**
  * The Codex channel posts to `<base>/responses` and always reads a stream, even when its own client does
  * not stream. Event names and fields follow the Responses events CLIProxyAPI passes through or translates.
  */
-function stream({ model, text, tools }: Content): Frame[] {
+function stream({ model, text, tools, search }: Content): Frame[] {
   const frames: Frame[] = [];
   const output: Record<string, unknown>[] = [];
   const send = (type: string, fields: Record<string, unknown>, stage?: Frame["stage"]) => {
@@ -20,13 +28,24 @@ function stream({ model, text, tools }: Content): Frame[] {
   send("response.created", { response: { ...response, status: "in_progress", output: [] } });
   send("response.in_progress", { response: { ...response, status: "in_progress", output: [] } });
 
+  if (search) {
+    const item = { id: nextId("ws"), type: "web_search_call" };
+    const sources = [{ type: "url", url: search.url }];
+    const done = { ...item, status: "completed", action: { type: "search", query: SEARCH_QUERY, sources } };
+    send("response.output_item.added", { output_index: 0, item: { ...item, status: "in_progress" } });
+    send("response.output_item.done", { output_index: 0, item: done });
+    output.push(done);
+  }
+
   if (text !== "") {
     const item = { id: nextId("msg"), type: "message", role: "assistant" };
-    const at = { item_id: item.id, output_index: 0, content_index: 0 };
-    const part = { type: "output_text", text, annotations: [] };
+    const output_index = output.length;
+    const at = { item_id: item.id, output_index, content_index: 0 };
+    const citation = { type: "url_citation", start_index: 0, end_index: text.length, ...search };
+    const part = { type: "output_text", text, annotations: search ? [citation] : [] };
     const done = { ...item, status: "completed", content: [part] };
     send("response.output_item.added", {
-      output_index: 0,
+      output_index,
       item: { ...item, status: "in_progress", content: [] },
     });
     send("response.content_part.added", { ...at, part: { ...part, text: "" } });
@@ -35,7 +54,7 @@ function stream({ model, text, tools }: Content): Frame[] {
     }
     send("response.output_text.done", { ...at, text });
     send("response.content_part.done", { ...at, part });
-    send("response.output_item.done", { output_index: 0, item: done }, "text");
+    send("response.output_item.done", { output_index, item: done }, "text");
     output.push(done);
   }
 

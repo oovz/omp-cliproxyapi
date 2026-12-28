@@ -1,4 +1,4 @@
-import type { Api, Model, StreamOptions } from "@oh-my-pi/pi-ai/types";
+import type { Api, FetchImpl, Model, StreamOptions } from "@oh-my-pi/pi-ai/types";
 import { transportFetch } from "@oh-my-pi/pi-ai/utils/transport-fetch";
 import type { Connection } from "../connection/current.ts";
 import { guardedFetch, KEY_HEADERS, requireUnchanged, sameConnection } from "../http/guarded-fetch.ts";
@@ -15,8 +15,7 @@ export function requestOptions(
   return {
     ...options,
     headers: withoutKeys(options.headers),
-    // OMP passes a finished fetch with its proxy and certificate settings, which comes back unchanged here.
-    fetch: observedFetch(guardedFetch(transportFetch(model, options.fetch), sameConnection(connection))),
+    fetch: checkedFetch(model, options.fetch, connection),
     // A WebSocket does not pass `fetch`. The adapter opens it, or sends on an open one, right after this
     // callback, which can take any time because extensions of the user run in it. So the connection is
     // checked again here. The address needs no check of its own: it was built from the connection, and the
@@ -37,6 +36,16 @@ export function requestOptions(
     acceptEmptyResponse: options.acceptEmptyResponse ?? true,
   };
 }
+
+/**
+ * A `fetch` that checks the connection before every request. For messages OMP passes one that already has its
+ * proxy and certificate settings, which comes back unchanged here. For searches it passes none.
+ */
+export const checkedFetch = (
+  model: Model<Api>,
+  fetch: FetchImpl | undefined,
+  connection: Connection,
+): FetchImpl => observedFetch(guardedFetch(transportFetch(model, fetch), sameConnection(connection)));
 
 /** Headers from model settings must not replace or accompany the key that was checked. */
 export function withoutKeys(headers: Record<string, string> | undefined): Record<string, string> | undefined {

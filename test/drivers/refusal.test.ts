@@ -17,7 +17,7 @@ test("a refused message is not repeated, and the user gets the reason as an erro
   await using bench = await startBench({
     channels: [{ kind: "codex", models: [{ name: MODEL, alias: MODEL }] }],
   });
-  await using omp = await OmpProfile.create({ settings: { "providers.webKeyless": false } });
+  await using omp = await OmpProfile.create();
   await signIn(omp, bench);
   await using rpc = await omp.rpc({ args: ["--model", `cliproxyapi/${MODEL}`] });
   expect(await rpc.prompt("Hello")).toMatchObject({ status: "completed", text: "OK" });
@@ -58,17 +58,10 @@ test("a refused message is not repeated, and the user gets the reason as an erro
   expect(await omp.readAgentFile(CONFIG)).toBe("{");
   await omp.writeAgentFile(CONFIG, saved[CONFIG]);
 
-  // The same session goes on as soon as the state is right again. A search is refused by itself.
+  // The same session goes on as soon as the state is right again.
   bench.reset();
-  bench.upstreams.codex.enqueue({ tools: [{ name: "web_search", arguments: { query: "anything" } }] });
-  const turn = await rpc.prompt("Search");
-  expect(turn).toMatchObject({ status: "completed", text: "OK" });
-  const refusal = expect.stringContaining("cannot search the web through CLIProxyAPI");
-  expect(notices(turn)).toEqual([refusal]);
-  expect(turn.frames.filter(({ type }) => type === "tool_execution_end")).toMatchObject([
-    { toolName: "web_search", result: { content: [{ type: "text", text: refusal }] } },
-  ]);
-  expect(bench.proxy.requests).toHaveLength(2);
+  expect(await rpc.prompt("Hello")).toMatchObject({ status: "completed", text: "OK" });
+  expect(bench.proxy.requests).toHaveLength(1);
 
   // Control: this OMP does repeat a failure that may pass.
   bench.reset();

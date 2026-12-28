@@ -263,6 +263,43 @@ describe("breaking an open WebSocket", () => {
   });
 });
 
+describe("web search", () => {
+  const PAGE = { title: "A page", url: "https://page.example/" };
+  const TEXT = "The page says so";
+  // What OMP sends to search with each protocol. CLIProxyAPI passes on the page and the text that cites it.
+  test.each([
+    ["codex", CODEX, "/v1/responses", { input: PROMPT, tools: [{ type: "web_search" }] }, "web_search"],
+    [
+      "claude",
+      CLAUDE,
+      "/v1/messages",
+      {
+        ...{ max_tokens: 100, messages: [{ role: "user", content: PROMPT }] },
+        tools: [{ type: "web_search_20250305", name: "web_search" }],
+      },
+      "web_search_20250305",
+    ],
+    [
+      "gemini",
+      GEMINI,
+      `/v1beta/models/${GEMINI}:streamGenerateContent?alt=sse`,
+      { contents: [{ role: "user", parts: [{ text: PROMPT }] }], tools: [{ googleSearch: {} }] },
+      "googleSearch",
+    ],
+  ] as const)("%s: a reply can come from a search", async (kind, model, path, body, tool) => {
+    bench.upstreams[kind].enqueue({ text: TEXT, search: PAGE });
+    const { primary } = bench.keys;
+    const response = await send(bench.proxy.url("main"), path, primary, { model, ...body });
+    const answer = await response.text();
+    for (const part of [PAGE.title, PAGE.url]) expect(answer).toContain(part);
+    // Gemini streams the text in two parts.
+    expect(answer).toContain(TEXT.slice(TEXT.length / 2));
+    for (const { requests } of [bench.proxy, bench.upstreams[kind]]) {
+      expect(only(requests).body?.tools.map(({ type }) => type)).toContain(tool);
+    }
+  });
+});
+
 describe("upstream faults", () => {
   test.each([
     [CODEX, "codex"],

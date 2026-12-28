@@ -22,7 +22,7 @@ export const requestText = {
     "OMP built the address of a Google Gemini request in a way that this version of omp-cliproxyapi does not know, so nothing was sent. Update omp-cliproxyapi, or run /cpa routing off.",
 
   noWebSearch:
-    "This version of omp-cliproxyapi cannot search the web through CLIProxyAPI, so nothing was sent to it. Choose another search service in the OMP settings.",
+    "omp-cliproxyapi cannot use the web search of this version of OMP, so nothing was sent to CLIProxyAPI. Look for an update of omp-cliproxyapi, or choose another search service in the OMP settings.",
   noImages:
     "omp-cliproxyapi does not support image generation, so nothing was sent. Choose an image model of another provider in OMP.",
 

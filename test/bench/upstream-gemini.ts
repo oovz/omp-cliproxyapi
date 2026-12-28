@@ -1,10 +1,18 @@
-import { type Content, type Frame, nextId, outputTokens, type Protocol, textDeltas } from "./upstream.ts";
+import {
+  type Content,
+  type Frame,
+  nextId,
+  outputTokens,
+  type Protocol,
+  SEARCH_QUERY,
+  textDeltas,
+} from "./upstream.ts";
 
 /**
  * The Gemini channel posts to `<base>/v1beta/models/<name>:streamGenerateContent?alt=sse` when its client
  * streams. The name keeps its slashes. OMP always streams, so other methods are not answered.
  */
-function stream({ model, text, tools }: Content): Frame[] {
+function stream({ model, text, tools, search }: Content): Frame[] {
   const written = outputTokens({ model, text, tools });
   const common = { responseId: nextId("gemini"), modelVersion: model };
   const send = (parts: object[], end = {}, usage = {}): string =>
@@ -32,7 +40,13 @@ function stream({ model, text, tools }: Content): Frame[] {
     candidatesTokenCount: written,
     totalTokenCount: 11 + written,
   };
-  frames.push({ data: send([{ text: "" }], { finishReason: "STOP" }, { usageMetadata }) });
+  const groundingMetadata = search && {
+    webSearchQueries: [SEARCH_QUERY],
+    groundingChunks: [{ web: { uri: search.url, title: search.title } }],
+    groundingSupports: [{ segment: { text }, groundingChunkIndices: [0] }],
+  };
+  const end = { finishReason: "STOP", groundingMetadata };
+  frames.push({ data: send([{ text: "" }], end, { usageMetadata }) });
   return frames;
 }
 

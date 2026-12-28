@@ -216,7 +216,8 @@ function declaredTools(body: Json): BodyFacts["tools"] {
       return objects(tool.functionDeclarations).map(({ name }) => ({ type: "function", name: text(name) }));
     }
     return {
-      type: text(tool.type) ?? "",
+      // Gemini names its own search by a field instead of a type.
+      type: text(tool.type) ?? ("googleSearch" in tool ? "googleSearch" : ""),
       name: text(tool.name) ?? (isObject(tool.function) ? text(tool.function.name) : null),
     };
   });

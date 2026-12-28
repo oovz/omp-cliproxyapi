@@ -5,6 +5,7 @@ import { setProviderHooks } from "@oh-my-pi/pi-ai/provider-hooks";
 import { streamSimple } from "@oh-my-pi/pi-ai/stream";
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
 import { setRuntimeProviderRule } from "@oh-my-pi/pi-catalog/compat/cascade";
+import { getGroundedSearchProvider } from "@oh-my-pi/pi-coding-agent/web/search/provider";
 import { modelRow } from "../../src/catalog/models.ts";
 import { discoverModels } from "../../src/catalog/refresh.ts";
 import { switchRouting } from "../../src/catalog/routing.ts";
@@ -22,6 +23,15 @@ import { stream } from "../../src/provider/stream.ts";
 import { claudeProtocol } from "../bench/upstream-claude.ts";
 import { type Arrival, Handshake, type Receiver, startReceiver } from "./receiver.ts";
 import {
+  FOUND,
+  SEARCHES,
+  type Search,
+  type SearchOptions,
+  search,
+  searchModel,
+  searchParams,
+} from "./searches.ts";
+import {
   CONFIG,
   fakeStorage,
   KEY,
@@ -33,7 +43,8 @@ import {
 } from "./support.ts";
 
 // Where the key goes in everything the extension sends: the check of a new connection, a refresh of the model list,
-// a change of routing and a message of every protocol. Messages run through OMP's own dispatch and adapter.
+// a change of routing, a message of every protocol and every web search. Messages run through OMP's own dispatch
+// and adapter, searches through OMP's own search.
 
 const MODEL = "team/coder";
 const CHAT_MODEL = "team/writer";
@@ -84,12 +95,16 @@ const GEMINI_CONTINUES = GEMINI_REPLY.replace('"STOP"', '"CONTINUATION","continu
 /** What a real service would answer, so that a request in the wrong place succeeds instead of failing. */
 function succeed({ method, url = "" }: IncomingMessage, response: ServerResponse | Handshake) {
   if (response instanceof Handshake) return response.accept(() => REPLY_EVENTS);
+  if (searching && method === "POST") return response.end(searching.reply());
   const message = method === "POST";
   response.writeHead(200, { "content-type": message ? "text/event-stream" : "application/json" });
   if (message && url.includes("/v1beta/")) response.end(GEMINI_REPLY);
   else if (message) response.end(Object.entries(REPLIES).find(([path]) => url.endsWith(path))?.[1] ?? REPLY);
   else response.end(url.includes("client_version") ? LIST : OWNERS);
 }
+
+/** The search that is running. The path alone does not tell it from a message. */
+let searching: Search | undefined;
 
 const profile = useEmptyProfile();
 const session = useSession();
@@ -130,6 +145,9 @@ function save(baseUrl: string, key: string) {
       [CLAUDE_MODEL]: { api: "anthropic-messages", ...flags },
       [GEMINI_MODEL]: { api: "google-generative-ai", ...flags },
       [SOCKET_MODEL]: { api: "openai-responses", ...flags, websockets: true },
+      ...Object.fromEntries(
+        Object.values(SEARCHES).map(({ model, protocol }) => [model, { api: protocol.api, ...flags }]),
+      ),
     },
   });
 }
@@ -254,6 +272,28 @@ const MESSAGES = {
   },
   "a message over a WebSocket": messageTo(SOCKET_MODEL, responses, "/v1/responses", { upgrade: true }),
 };
+
+interface SearchOperation extends Operation {
+  run(key?: string, options?: SearchOptions): Promise<void>;
+}
+const searchFor = (kind: Search): SearchOperation => ({
+  paths: [kind.path(kind.model)],
+  keys: { [kind.header]: kind.header === "authorization" ? `Bearer ${KEY}` : KEY },
+  async run(key, options) {
+    searching = kind;
+    try {
+      const { answer } = await search(searchModel(kind), { keys: [key], ...options });
+      expect(answer).toBe(FOUND);
+    } finally {
+      searching = undefined;
+    }
+  },
+});
+const WEB_SEARCHES = {
+  "a Responses search": searchFor(SEARCHES.Responses),
+  "a Messages search": searchFor(SEARCHES.Messages),
+  "a Gemini search": searchFor(SEARCHES.Gemini),
+};
 const REFRESHES = { "a refresh": refresh, "a refresh with routing by owner": byOwner(refresh) };
 const SWITCHES = { "turning routing on": routingOn, "turning routing off": routingOff };
 const SIGN_INS = { "a sign-in": signIn, "a sign-in with routing by owner": byOwner(signIn) };
@@ -291,6 +331,7 @@ for (const [name, operation] of Object.entries({
   ...REFRESHES,
   ...SWITCHES,
   ...MESSAGES,
+  ...WEB_SEARCHES,
 })) {
   test.each(DESTINATIONS)(`${name} does not follow a redirect to %s`, async (_name, destination, path) => {
     settings(operation.settings ?? {});
@@ -336,7 +377,7 @@ const UNUSABLE: [string, () => void, (string | undefined)?][] = [
   ["a confirmation of the wrong type", () => settings({ binding: KEY })],
 ];
 
-for (const [name, operation] of Object.entries({ ...REFRESHES, ...MESSAGES })) {
+for (const [name, operation] of Object.entries({ ...REFRESHES, ...MESSAGES, ...WEB_SEARCHES })) {
   test.each(UNUSABLE)(`with %s, ${name} sends nothing and does not repeat the key`, async (...condition) => {
     const [, prepare, key = KEY] = condition;
     settings(operation.settings ?? {});
@@ -451,6 +492,73 @@ for (const [name, operation] of Object.entries(MESSAGES)) {
     // OMP's Gemini adapter waits 3.5 seconds in total before it gives up.
     15_000,
   );
+}
+
+for (const [name, operation] of Object.entries(WEB_SEARCHES)) {
+  // OMP's Gemini search repeats what fails, also a refusal, for seven seconds. The notice comes at once.
+  const limit = name === "a Gemini search" ? { timeoutMs: 300 } : {};
+
+  test.each(CHANGES)(
+    `a connection changed %s stops ${name} that has begun`,
+    async (_name, change, reason) => {
+      let changes = 0;
+      const onKey = () => {
+        changes += 1;
+        change();
+      };
+      await failure(operation.run(KEY, { onKey, ...limit }));
+      expect(changes).toBe(1);
+      expect(session.notices).toEqual([expect.stringContaining(reason)]);
+      expect([...service.arrivals, ...other.arrivals]).toEqual([]);
+    },
+  );
+
+  test(`after a 401, ${name} does not send the key of another login`, async () => {
+    answer = (_request, response) => response.writeHead(401).end("{}");
+    const keys = [KEY, OTHER_KEY];
+    await failure(operation.run(KEY, { keys, ...limit }));
+    expect(arrived(service)).toEqual(expected(operation));
+    expect(session.notices).toEqual([expect.stringContaining("not confirmed")]);
+
+    // Control: OMP alone sends both keys to the same address.
+    service.arrivals.length = 0;
+    const kind = Object.values(SEARCHES).find((kind) => operation.paths[0] === kind.path(kind.model));
+    if (!kind) throw new Error("There is no such search");
+    const model = searchModel(kind);
+    const engine = await getGroundedSearchProvider(model.webSearch as never);
+    const direct = { ...model, baseUrl: `${service.url}/team${kind.protocol.sending.basePath}` };
+    await failure(engine.search(searchParams(direct, { keys })));
+    expect(service.arrivals.map(({ keys }) => keys[kind.header]?.replace("Bearer ", ""))).toEqual(keys);
+  });
+}
+
+test("a refused Gemini search names the reason in the end and tells the user only once", async () => {
+  const change = () => save(`${other.url}/team`, OTHER_KEY);
+  const error = await failure(WEB_SEARCHES["a Gemini search"].run(KEY, { onKey: change }));
+  expect(error.name).toBe("Refusal");
+  expect(session.notices).toEqual([error.message]);
+  expect([...service.arrivals, ...other.arrivals]).toEqual([]);
+}, 15_000);
+
+for (const [name, change, reason] of [["by nothing", undefined, ""], ...CHANGES] as const) {
+  test(`a Gemini search that OMP repeats checks a connection changed ${name} again`, async () => {
+    const operation = WEB_SEARCHES["a Gemini search"];
+    let requests = 0;
+    answer = (request, response) => {
+      requests += 1;
+      if (requests > 1) return succeed(request, response);
+      change?.();
+      response.writeHead(503, { "retry-after-ms": "20" }).end("{}");
+    };
+    if (change) {
+      await failure(operation.run(KEY, { timeoutMs: 300 }));
+      expect(session.notices).toEqual([expect.stringContaining(reason)]);
+    } else {
+      await operation.run(KEY);
+    }
+    expect(service.arrivals).toEqual(Array(change ? 1 : 2).fill(expected(operation)[0]));
+    expect(other.arrivals).toEqual([]);
+  });
 }
 
 test("a failed sign-in never repeats the key, whatever the service answers", async () => {
