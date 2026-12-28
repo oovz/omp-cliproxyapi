@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
+import { watchModels } from "./catalog/main-session.ts";
 import { registerCommands } from "./commands/index.ts";
 import { providerConflict } from "./profile/models-file.ts";
 import { registerProvider } from "./provider/index.ts";
@@ -14,6 +15,7 @@ export function register(pi: ExtensionAPI): void {
     return;
   }
   trackSession(pi);
+  watchModels(pi);
   registerProvider(pi);
   registerCommands(pi);
 }

@@ -2,7 +2,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir } from "@oh-my-pi/pi-coding-agent";
 import { PROVIDER_ID } from "../identity.ts";
+import { Refusal } from "../refusal.ts";
 import { profileText } from "../text/profile.ts";
+
+type Fields = Record<string, unknown>;
 
 /** OMP reads the first of these that exists and ignores the others. */
 const FILES = ["models.yml", "models.yaml", "models.json"];
@@ -14,6 +17,33 @@ const ALLOWED = "modelOverrides";
  * OMP sends the saved key to the address of a provider defined there, and the extension cannot stop it.
  */
 export function providerConflict(): string | undefined {
+  try {
+    const { path, entry } = readEntry() ?? { entry: {} };
+    return path && Object.keys(entry).some((field) => field !== ALLOWED)
+      ? profileText.providerDefined(path)
+      : undefined;
+  } catch (error) {
+    if (error instanceof Refusal) return error.message;
+    throw error;
+  }
+}
+
+/**
+ * Whether the user's `modelOverrides` replace `thinking` of one of these models. OMP compares the keys with
+ * upper and lower case, and `*` also stands for slashes.
+ */
+export function replacesThinking(ids: readonly string[]): boolean {
+  return Object.entries((readEntry()?.entry[ALLOWED] ?? {}) as Record<string, Fields | undefined>).some(
+    ([key, override]) => {
+      if (override?.thinking === undefined) return false;
+      const pattern = new RegExp(`^${key.split("*").map(RegExp.escape).join(".*")}$`, "s");
+      return ids.some((id) => pattern.test(id));
+    },
+  );
+}
+
+/** What the file that OMP reads says about this provider. Throws a Refusal if it cannot be read. */
+function readEntry(): { path: string; entry: Fields } | undefined {
   for (const name of FILES) {
     const path = join(getAgentDir(), name);
     let content: string;
@@ -21,7 +51,7 @@ export function providerConflict(): string | undefined {
       content = readFileSync(path, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
-      return profileText.unreadableModels(path, String(error));
+      throw new Refusal(profileText.unreadableModels(path, String(error)));
     }
     const json = name.endsWith(".json");
     let file: unknown;
@@ -29,22 +59,17 @@ export function providerConflict(): string | undefined {
       file = json ? Bun.JSONC.parse(content) : Bun.YAML.parse(content);
     } catch {
       // The message of the parser is left out, because it can quote the file and so show a key.
-      return profileText.unreadableModels(path, json ? profileText.notJson : profileText.notYaml);
+      throw new Refusal(profileText.unreadableModels(path, json ? profileText.notJson : profileText.notYaml));
     }
-    try {
-      const entry = section(section(file, "the file").providers, '"providers"')[PROVIDER_ID];
-      const fields = Object.keys(section(entry, `"providers.${PROVIDER_ID}"`));
-      return fields.some((field) => field !== ALLOWED) ? profileText.providerDefined(path) : undefined;
-    } catch (error) {
-      return profileText.unreadableModels(path, error instanceof Error ? error.message : String(error));
-    }
+    const section = (value: unknown, name: string): Fields => {
+      // An empty section is written as nothing at all in YAML.
+      if (value === undefined || value === null) return {};
+      if (typeof value === "object" && !Array.isArray(value)) return value as Fields;
+      throw new Refusal(profileText.unreadableModels(path, `${name} is not a set of fields`));
+    };
+    const { providers } = section(file, "the file");
+    const entry = section(section(providers, '"providers"')[PROVIDER_ID], `"providers.${PROVIDER_ID}"`);
+    return { path, entry };
   }
   return undefined;
-}
-
-/** An empty section is written as nothing at all in YAML. */
-function section(value: unknown, name: string): Record<string, unknown> {
-  if (value === undefined || value === null) return {};
-  if (typeof value !== "object" || Array.isArray(value)) throw new Error(`${name} is not a set of fields`);
-  return value as Record<string, unknown>;
 }
