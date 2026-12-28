@@ -12,6 +12,6 @@ export function notify(message: string): void {
  * takes over, OMP continues and the user would never learn why.
  */
 export function announced(error: unknown): unknown {
-  if (error instanceof Refusal) notify(error.message);
+  if (error instanceof Refusal) notify(error.notice);
   return error;
 }

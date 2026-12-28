@@ -7,36 +7,56 @@ import { Refusal } from "../refusal.ts";
 import { catalogText } from "../text/catalog.ts";
 import { describeCatalogs, type ModelRow } from "./models.ts";
 import { type Catalogs, fetchCatalogs, isKeyRejection } from "./request.ts";
-import { deleteSnapshot, readSnapshot, writeSnapshot } from "./snapshot.ts";
+import { deleteSnapshot, readSnapshot, type Snapshot, writeSnapshot } from "./snapshot.ts";
 
 export type RefreshResult = { models: number } | { error: unknown };
+
+/** Told once what the refresh after a sign-in brought. */
+export type RefreshReport = (result: RefreshResult, connection: Connection) => void;
 
 interface Prepared {
   id: string;
   catalogs: Catalogs;
-  report(result: RefreshResult): void;
+  report: RefreshReport;
 }
+
+/** OMP refreshes right after a sign-in. Catalogs older than this were left behind by one that it did not finish. */
+const PREPARED_FOR_MS = 30_000;
 
 const state = processState("refresh", () => ({
   /** By connection and mode. A second refresh joins the first. */
   running: new Map<string, Promise<ModelRow[]>>(),
   prepared: undefined as Prepared | undefined,
   /** What this process published last. */
-  published: undefined as { digest: string; fetchedAt: string; models: ModelRow[] } | undefined,
+  published: undefined as { snapshot: Snapshot; models: ModelRow[] } | undefined,
 }));
 
 const refreshId = ({ digest, mode }: Connection) => `${digest}/${mode}`;
 
 /**
  * Hand over catalogs that were just fetched to verify a connection. OMP starts a refresh after every
- * sign-in, and that one uses them in place of another request. It reports its result once.
+ * sign-in, and that one uses them in place of another request. Call it before the connection is saved,
+ * because any session can start that refresh from then on. The result takes everything back if saving fails.
  */
 export function prepareRefresh(
   connection: Connection,
   catalogs: Catalogs,
-  report: (result: RefreshResult) => void,
-): void {
-  state.prepared = { id: refreshId(connection), catalogs, report };
+  report: RefreshReport,
+): () => void {
+  const prepared: Prepared = { id: refreshId(connection), catalogs, report };
+  state.prepared = prepared;
+  return () => {
+    // A refresh may have taken it already.
+    prepared.report = () => {};
+    if (state.prepared === prepared) state.prepared = undefined;
+  };
+}
+
+function takePrepared(connection: Connection): Prepared | undefined {
+  const { prepared } = state;
+  if (prepared?.id !== refreshId(connection)) return undefined;
+  state.prepared = undefined;
+  return Date.now() - Date.parse(prepared.catalogs.fetchedAt) < PREPARED_FOR_MS ? prepared : undefined;
 }
 
 /**
@@ -56,36 +76,47 @@ export async function discoverModels(key: string | undefined): Promise<ModelRow[
 }
 
 async function refresh(connection: Connection, key: string): Promise<ModelRow[]> {
-  const prepared = state.prepared?.id === refreshId(connection) ? state.prepared : undefined;
-  if (prepared) state.prepared = undefined;
+  const prepared = takePrepared(connection);
   try {
-    const catalogs = prepared?.catalogs ?? (await fetchCatalogs(connection, key, sameConnection(connection)));
-    const models = await publish(connection, catalogs);
-    prepared?.report({ models: models.length });
+    const models =
+      (prepared && (await publish(connection, prepared.catalogs, { onlyFirst: true }))) ??
+      (await publish(connection, await fetchCatalogs(connection, key, sameConnection(connection))));
+    prepared?.report({ models: models.length }, connection);
     return models;
   } catch (error) {
     // Other failures keep the last snapshot in use. A rejected key must not live on through it.
     if (isKeyRejection(error)) await whileCurrent(connection, deleteSnapshot);
-    prepared?.report({ error });
+    prepared?.report({ error }, connection);
     throw error;
   }
 }
 
-async function publish(connection: Connection, catalogs: Catalogs): Promise<ModelRow[]> {
+/** With `onlyFirst`, a connection that already has a list keeps it, and the result is undefined. */
+function publish(connection: Connection, catalogs: Catalogs): Promise<ModelRow[]>;
+function publish(
+  connection: Connection,
+  catalogs: Catalogs,
+  options: { onlyFirst: true },
+): Promise<ModelRow[] | undefined>;
+async function publish(connection: Connection, catalogs: Catalogs, { onlyFirst = false } = {}) {
   const { digest, mode } = connection;
-  const { fetchedAt } = catalogs;
   const { models, rows } = describeCatalogs(catalogs);
-  const written = await whileCurrent(connection, async () => {
-    await writeSnapshot({ digest, mode, fetchedAt, rows });
-    state.published = { digest, fetchedAt, models };
+  const snapshot = { digest, mode, fetchedAt: catalogs.fetchedAt, rows };
+  let keptOther = false;
+  const current = await whileCurrent(connection, async () => {
+    // Every sign-in has a digest of its own, so a list that is already there was fetched after it.
+    keptOther = onlyFirst && readSnapshot(digest) !== undefined;
+    if (keptOther) return;
+    await writeSnapshot(snapshot);
+    state.published = { snapshot, models };
   });
-  if (written) return models;
+  if (current) return keptOther ? undefined : models;
 
   // Another change won. OMP still puts what is returned here into its list, so it must fit the new state.
+  // Compared as a whole, because another process can publish another list with the same time.
   const { binding } = readConfig();
-  const snapshot = binding && readSnapshot(binding.digest);
   const { published } = state;
-  if (snapshot && snapshot.digest === published?.digest && snapshot.fetchedAt === published.fetchedAt) {
+  if (binding && published && Bun.deepEquals(readSnapshot(binding.digest), published.snapshot)) {
     return published.models;
   }
   throw new Refusal(catalogText.superseded);

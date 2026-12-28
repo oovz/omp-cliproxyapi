@@ -12,6 +12,7 @@ import type { SnapshotRow } from "../../src/catalog/snapshot.ts";
 import { PLACEHOLDER_BASE_URL, PROVIDER_ID } from "../../src/identity.ts";
 import { createBinding } from "../../src/profile/binding.ts";
 import { responses } from "../../src/protocols/responses.ts";
+import { observedFetch } from "../../src/provider/observed-fetch.ts";
 import { stream } from "../../src/provider/stream.ts";
 import { cutAfterFlush, listen } from "../bench/http.ts";
 import { CONFIG, KEY, OTHER_KEY, SNAPSHOT, serve, useEmptyProfile, useSession } from "./support.ts";
@@ -225,6 +226,17 @@ test.each<[string, (root: string) => void, string[], Model<Api>?]>([
   },
 );
 
+test("damaged settings stop the message, and only the notice says where the file is", async () => {
+  await using cpa = serve(() => sse(started + finished));
+  connect(cpa.url);
+  profile.write(CONFIG, "{");
+  const { error, resolved } = await send();
+  expect(error?.message).toContain("settings file is damaged");
+  expect(error?.message).not.toContain(profile.path(""));
+  expect(session.notices).toEqual([expect.stringContaining(profile.path(CONFIG))]);
+  expect([cpa.requests, resolved]).toEqual([[], 1]);
+});
+
 test("a change of the connection right before the request stops it, and the reason survives the adapter", async () => {
   await using old = serve(() => sse(started + finished));
   await using current = serve(() => sse(started + finished));
@@ -272,8 +284,13 @@ test.each<[number, unknown, string, "key"?]>([
   );
 
   // The same answer without the extension. Its fetch does not follow the redirect either.
-  const direct = await streamOpenAIResponses(
-    { ...(model() as Model<"openai-responses">), baseUrl: `${cpa.url}/v1` },
+  expect(message).toMatchObject(await withoutExtension(cpa.url));
+});
+
+/** What OMP's adapter alone makes of the answer of a server. */
+async function withoutExtension(root: string) {
+  const { errorMessage, errorStatus, errorId } = await streamOpenAIResponses(
+    { ...(model() as Model<"openai-responses">), baseUrl: `${root}/v1` },
     MESSAGE,
     {
       apiKey: KEY,
@@ -282,8 +299,85 @@ test.each<[number, unknown, string, "key"?]>([
       fetch: (input, init) => fetch(input, { ...init, redirect: "manual" }),
     },
   ).result();
-  const { errorMessage, errorStatus, errorId } = direct;
-  expect(message).toMatchObject({ errorMessage, errorStatus, errorId });
+  return { errorMessage, errorStatus, errorId };
+}
+
+/** The first bytes of an answer that breaks off. */
+async function truncated(status: number, body: string) {
+  let requests = 0;
+  let cuts = 0;
+  const server = createServer((request, response) => {
+    requests += 1;
+    request.resume();
+    response.writeHead(status, {
+      ...{ "content-type": "application/json", "content-length": "1000", "retry-after": "18" },
+    });
+    response.write(body, () => {
+      cuts += 1;
+      cutAfterFlush(response);
+    });
+  });
+  const { port, [Symbol.asyncDispose]: dispose } = await listen(server);
+  return {
+    url: `http://127.0.0.1:${port}`,
+    counts: () => ({ requests, cuts }),
+    [Symbol.asyncDispose]: dispose,
+  };
+}
+
+test.each([401, 403, 408, 429, 500, 503])(
+  "HTTP %i reaches OMP once and with its status even if the body breaks off",
+  async (status) => {
+    await using cpa = await truncated(status, '{"err');
+    connect(cpa.url);
+    const { message } = await send();
+    expect(cpa.counts()).toEqual({ requests: 1, cuts: 1 });
+    expect(message).toMatchObject({ stopReason: "error", errorStatus: status });
+    if (status === 429 || status === 503) expect(message?.errorMessage).toContain("retry-after-ms=18000");
+    const direct = await withoutExtension(cpa.url);
+    expect(message).toMatchObject(direct);
+    expect(session.notices).toEqual([]);
+  },
+);
+
+test("an unfinished error body holds back neither the answer nor a reader that gives up", async () => {
+  const cancelled = Promise.withResolvers<void>();
+  const body = new ReadableStream({
+    start: (controller) => controller.enqueue(new TextEncoder().encode('{"error":"Invalid')),
+    cancel: () => cancelled.resolve(),
+  });
+  const headers = { "retry-after": "18", "x-kept": "1" };
+  const original = new Response(body, { status: 401, statusText: "Some words", headers });
+  const response = await observedFetch(async () => original)("http://host/");
+  expect(response).toMatchObject({ status: 401, statusText: "Some words", ok: false });
+  expect(Object.fromEntries(response.headers)).toEqual(headers);
+  const reader = response.body?.getReader();
+  expect(new TextDecoder().decode((await reader?.read())?.value)).toBe('{"error":"Invalid');
+  await reader?.cancel();
+  await cancelled.promise;
+  expect(session.notices).toEqual([]);
+});
+
+test("a rejected key is recognized in an answer that arrives in pieces", async () => {
+  const answer = new TextEncoder().encode(JSON.stringify({ error: "Invalid API key" }));
+  const body = new ReadableStream({
+    async start(controller) {
+      for (const byte of answer) {
+        controller.enqueue(Uint8Array.of(byte));
+        await Bun.sleep(0);
+      }
+      controller.close();
+    },
+  });
+  const response = await observedFetch(async () => new Response(body, { status: 401 }))("http://host/");
+  expect(await response.json()).toEqual({ error: "Invalid API key" });
+  expect(session.notices).toEqual([expect.stringContaining("rejected the API key")]);
+});
+
+test("an address of the answer stays known", async () => {
+  await using cpa = serve(() => new Response("", { status: 503 }));
+  const response = await observedFetch((input, init) => fetch(input, init))(`${cpa.url}/path`);
+  expect([response.status, response.url]).toEqual([503, `${cpa.url}/path`]);
 });
 
 /** A server that sends `parts` of a reply and then neither ends nor continues it. */

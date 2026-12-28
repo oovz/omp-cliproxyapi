@@ -50,7 +50,21 @@ export function candidateOnly(root: string, candidateKey: string): Permit {
 function requireBelow(root: string, target: URL): void {
   const { origin, pathname } = new URL(root);
   const prefix = pathname.endsWith("/") ? pathname : `${pathname}/`;
-  if (target.origin !== origin || !target.pathname.startsWith(prefix)) {
+  if (target.origin !== origin || !target.pathname.startsWith(prefix) || hidesDotSegments(target.pathname)) {
     throw new Refusal(connectionText.otherAddress);
   }
+}
+
+/**
+ * A URL resolves `..` but keeps `..%2f` as part of a name. A reverse proxy can decode the path before it
+ * chooses a service, and several in a row can do so more than once. An encoded slash alone is fine: model IDs
+ * contain slashes.
+ */
+function hidesDotSegments(pathname: string): boolean {
+  let path = pathname;
+  for (let before = ""; path !== before; ) {
+    before = path;
+    path = path.replace(/%([0-9a-f]{2})/gi, (_match, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
+  }
+  return path.split(/[\\/]/).some((segment) => segment === "." || segment === "..");
 }

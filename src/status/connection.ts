@@ -16,7 +16,7 @@ export const connectionStatus: StatusItem = async (ctx) => {
     if (binding && bindingMatches(binding, baseUrl, key)) return [connectionText.stateConnected, address];
     return [usesRuntimeKey(storage) ? connectionText.runtimeKey : connectionText.stateUnconfirmed, address];
   } catch (error) {
-    if (error instanceof Refusal) return [error.message];
+    if (error instanceof Refusal) return [error.notice];
     throw error;
   }
 };

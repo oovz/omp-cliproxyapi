@@ -32,12 +32,15 @@ export const KEY = "sk-unit-1b2c3d4e5f";
 export const OTHER_KEY = "sk-unit-aaaabbbbcccc";
 
 /** The part of OMP's credential store that saving a connection uses. */
-export function fakeStorage(options: { runtimeKey?: boolean; failure?: Error } = {}) {
+export function fakeStorage(
+  options: { runtimeKey?: boolean; failure?: Error; onSave?: (key: string) => unknown } = {},
+) {
   const saved: unknown[] = [];
   const storage = {
     keys: { source: () => (options.runtimeKey ? { kind: "runtime", concrete: true } : undefined) },
     credentials: {
-      set: async (provider: string, credential: object) => {
+      set: async (provider: string, credential: { key: string }) => {
+        await options.onSave?.(credential.key);
         if (options.failure) throw options.failure;
         saved.push({ provider, ...credential });
       },
@@ -72,7 +75,7 @@ export const catalog = (...ids: string[]) =>
   Response.json({ models: ids.map((slug) => ({ slug, display_name: slug, visibility: "list" })) });
 
 /** A main session with an interface, for every test of a file. Collects what the user would be told. */
-export function useSession() {
+export function useSession(authStorage = fakeStorage().storage) {
   const notices: string[] = [];
   let shutdown = () => {};
   beforeEach(() => {
@@ -83,7 +86,7 @@ export function useSession() {
       agent: { kind: "main" },
       hasUI: true,
       ui: { notify: (message: string) => notices.push(message) },
-      modelRegistry: { authStorage: fakeStorage().storage },
+      modelRegistry: { authStorage },
     };
     handlers.session_start?.({}, ctx);
     shutdown = () => handlers.session_shutdown?.({}, ctx);

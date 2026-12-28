@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { join } from "node:path";
 import { startBench } from "../bench/index.ts";
 import { CONFIG, SNAPSHOT, signIn } from "../scenarios/support.ts";
 import { OmpProfile } from "./profile.ts";
@@ -41,6 +42,21 @@ test("a refused message is not repeated, and the user gets the reason as an erro
     expect(bench.proxy.requests).toEqual([]);
     await omp.writeAgentFile(file, saved[file]);
   }
+
+  // The path of the profile can contain a number that looks like a status, so only the notice names it.
+  bench.reset();
+  await omp.writeAgentFile(CONFIG, "{");
+  const stopped = await rpc.prompt("Hello");
+  expect(stopped).toMatchObject({
+    status: "error",
+    error: expect.stringContaining("settings file is damaged"),
+  });
+  expect(stopped.error).not.toContain(omp.agentDir);
+  expect(notices(stopped)).toEqual([expect.stringContaining(join(omp.agentDir, CONFIG))]);
+  expect(stopped.frames.filter(({ type }) => type.startsWith("auto_retry"))).toEqual([]);
+  expect(bench.proxy.requests).toEqual([]);
+  expect(await omp.readAgentFile(CONFIG)).toBe("{");
+  await omp.writeAgentFile(CONFIG, saved[CONFIG]);
 
   // The same session goes on as soon as the state is right again. A search is refused by itself.
   bench.reset();

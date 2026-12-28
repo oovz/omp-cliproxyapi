@@ -23,8 +23,15 @@ export function providerConflict(): string | undefined {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
       return profileText.unreadableModels(path, String(error));
     }
+    const json = name.endsWith(".json");
+    let file: unknown;
     try {
-      const file = name.endsWith(".json") ? Bun.JSONC.parse(content) : Bun.YAML.parse(content);
+      file = json ? Bun.JSONC.parse(content) : Bun.YAML.parse(content);
+    } catch {
+      // The message of the parser is left out, because it can quote the file and so show a key.
+      return profileText.unreadableModels(path, json ? profileText.notJson : profileText.notYaml);
+    }
+    try {
       const entry = section(section(file, "the file").providers, '"providers"')[PROVIDER_ID];
       const fields = Object.keys(section(entry, `"providers.${PROVIDER_ID}"`));
       return fields.some((field) => field !== ALLOWED) ? profileText.providerDefined(path) : undefined;
