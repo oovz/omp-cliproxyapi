@@ -38,6 +38,16 @@ export function requireConnection(key: string | undefined): Connection {
   return { root, digest: binding.digest, mode: routingMode(config) };
 }
 
+/** The same, but undefined instead of a Refusal, for places where a missing connection is no error. */
+export function usableConnection(key: string | undefined): Connection | undefined {
+  try {
+    return requireConnection(key);
+  } catch (error) {
+    if (error instanceof Refusal) return undefined;
+    throw error;
+  }
+}
+
 /** Why OMP does not offer the saved key, if it has one but offers another text in its place. */
 export function keyObstacle(storage: AuthStorage): string | undefined {
   if (usesRuntimeKey(storage)) return connectionText.runtimeKey;

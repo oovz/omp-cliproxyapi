@@ -4,7 +4,7 @@ import { candidateOnly } from "../http/guarded-fetch.ts";
 import { PROVIDER_ID } from "../identity.ts";
 import { announced } from "../notices.ts";
 import { createBinding, revokeBinding } from "../profile/binding.ts";
-import { type Config, readConfig, updateConfig } from "../profile/config.ts";
+import { type Config, isUnchanged, readConfig, updateConfig } from "../profile/config.ts";
 import { withProfileLock } from "../profile/files.ts";
 import { providerConflict } from "../profile/models-file.ts";
 import { explain, Refusal } from "../refusal.ts";
@@ -65,9 +65,7 @@ function save(
 ): Promise<Connection> {
   return withProfileLock(async () => {
     const now = readConfig();
-    if (!Bun.deepEquals(now.binding, from.binding) || now.routeByModelFamily !== from.routeByModelFamily) {
-      throw new Refusal(connectionText.changedMeanwhile);
-    }
+    if (!isUnchanged(now, from)) throw new Refusal(connectionText.changedMeanwhile);
     // Escape after the last question only aborts the signal. OMP would still save what a login returns.
     signal?.throwIfAborted();
     const binding = createBinding(root, key);

@@ -1,3 +1,4 @@
+const count = (models: number) => (models === 1 ? "1 model" : `${models} models`);
 const localTime = (time: Date) => time.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
 export const statusText = {
@@ -7,13 +8,15 @@ export const statusText = {
   modelList: {
     label: "Model list",
     list: (models: number, fetchedAt: Date, isForOtherRouting: boolean) =>
-      `${models === 1 ? "1 model" : `${models} models`}, fetched ${localTime(fetchedAt)}${
+      `${count(models)}, fetched ${localTime(fetchedAt)}${
         isForOtherRouting ? ". It was made for the other routing setting. Run /cpa refresh" : ""
       }`,
     none: "none. Run /cpa refresh",
     notConnected: "not available without a connection",
     lastRefresh: "Last refresh",
     failed: (reason: string) => `failed. ${reason}`,
+    using: (protocol: string) => `Using ${protocol}`,
+    count,
   },
   routing: {
     label: "Routing by model owner",
