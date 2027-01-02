@@ -94,11 +94,11 @@ const working = () => ({
 const paths = (cpa: { requests: { path: string }[] }) => cpa.requests.map(({ path }) => path).sort();
 
 /** Sign in the way the login does. Routing by owner was turned on before. */
-function signIn(candidates: string[], key = KEY, report?: (result: RefreshResult) => void) {
+function signIn(address: string, key = KEY, report?: (result: RefreshResult) => void) {
   if (!profile.read(CONFIG)) profile.write(CONFIG, { routeByModelFamily: true });
   const { storage, saved } = fakeStorage();
   const from = beginConnecting(storage);
-  return { saved, done: connect({ from, candidates, key, storage, report }) };
+  return { saved, done: connect({ from, address, key, storage, report }) };
 }
 
 const apis = () =>
@@ -109,7 +109,7 @@ const apis = () =>
 test("the first sign-in with routing by owner asks once for each list and routes by the answers", async () => {
   await using cpa = serveLists(working());
   const results: RefreshResult[] = [];
-  await signIn([cpa.url], KEY, (result) => results.push(result)).done;
+  await signIn(cpa.url, KEY, (result) => results.push(result)).done;
   expect(paths(cpa)).toEqual([OWNERSHIP, ENHANCED]);
   expect(cpa.requests.map(({ key }) => key)).toEqual([`Bearer ${KEY}`, `Bearer ${KEY}`]);
 
@@ -138,13 +138,13 @@ test("both lists are requested at the same time, so that OMP does not give up wa
     return answer();
   };
   await using cpa = serve((path) => arrive(path.endsWith(ENHANCED) ? answers.enhanced : answers.ownership));
-  await signIn([cpa.url]).done;
+  await signIn(cpa.url).done;
   expect(open).toBe(2);
 });
 
 test("an empty list of owners is a complete answer", async () => {
   await using cpa = serveLists({ ...working(), ownership: () => ownership({}) });
-  await signIn([cpa.url]).done;
+  await signIn(cpa.url).done;
   await discoverModels(KEY);
   expect(apis()).toEqual({ a: RESPONSES, b: RESPONSES });
 });
@@ -171,7 +171,7 @@ for (const list of ["enhanced", "ownership"] as const) {
       enhanced: () => answers.enhanced(),
       ownership: () => answers.ownership(),
     });
-    await signIn([`${cpa.url}/old`]).done;
+    await signIn(`${cpa.url}/old`).done;
     await discoverModels(KEY);
     const before = [profile.read(CONFIG), profile.read(SNAPSHOT)];
 
@@ -180,7 +180,7 @@ for (const list of ["enhanced", "ownership"] as const) {
     const other = list === "enhanced" ? "ownership" : "enhanced";
     answers[other] = other === "enhanced" ? () => catalog("new") : () => ownership({ a: "moonshot" });
     const refresh: Error = await discoverModels(KEY).then(Object, (error) => error);
-    const { done, saved } = signIn([`${cpa.url}/new`], OTHER_KEY);
+    const { done, saved } = signIn(`${cpa.url}/new`, OTHER_KEY);
     const attempt: Error = await done.then(Object, (error) => error);
     for (const { message } of [refresh, attempt]) {
       expect(message).toContain(reason);
@@ -195,23 +195,24 @@ for (const list of ["enhanced", "ownership"] as const) {
   test(`a key rejected for the ${list} list counts, even if the other one fails first`, async () => {
     const answers = working();
     const other = list === "enhanced" ? "ownership" : "enhanced";
-    const failed = Promise.withResolvers<void>();
+    let failed: PromiseWithResolvers<void>;
     await using cpa = serve(async (path) => {
       const asked = path.endsWith(ENHANCED) ? "enhanced" : "ownership";
-      if (answers[asked] === rejected) {
-        await failed.promise;
-        // The other answer has to be there first.
-        await Bun.sleep(50);
-      } else setTimeout(failed.resolve);
+      if (answers[asked] === rejected) await failed.promise;
       return answers[asked]();
     });
-    await signIn([cpa.url]).done;
+    await signIn(cpa.url).done;
     await discoverModels(KEY);
     expect(profile.read(SNAPSHOT)).toBeDefined();
 
+    failed = Promise.withResolvers<void>();
     answers[list] = rejected;
-    answers[other] = () => new Response("", { status: 503 });
-    const { done, saved } = signIn([`${cpa.url}/new`, `${cpa.url}/new/v1`], OTHER_KEY);
+    answers[other] = () => {
+      // Release the rejection on the next turn, after the competing error has been sent.
+      setImmediate(failed.resolve);
+      return new Response("", { status: 503 });
+    };
+    const { done, saved } = signIn(`${cpa.url}/new/v1`, OTHER_KEY);
     cpa.requests.length = 0;
     await expect(done).rejects.toThrow("rejected this API key");
     // The second address is not tried any more.
@@ -219,6 +220,7 @@ for (const list of ["enhanced", "ownership"] as const) {
     expect(saved).toEqual([]);
     expect(profile.read(SNAPSHOT)).toBeDefined();
 
+    failed = Promise.withResolvers<void>();
     await expect(discoverModels(KEY)).rejects.toThrow("rejected this API key");
     expect(profile.read(SNAPSHOT)).toBeUndefined();
   });
@@ -228,7 +230,7 @@ test("a missing list of owners is reported before a wrong guess of the address",
   await using cpa = serve((path) =>
     path === `/team/v1${ENHANCED}` ? catalog("a") : new Response("", { status: 404 }),
   );
-  const { done } = signIn([`${cpa.url}/team`, `${cpa.url}/team/v1`]);
+  const { done } = signIn(`${cpa.url}/team/v1`);
   await expect(done).rejects.toThrow(ROUTING_HINT);
   expect(paths(cpa)).toHaveLength(4);
 });

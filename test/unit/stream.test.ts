@@ -212,6 +212,18 @@ test("after CLIProxyAPI rejected the key, the user is sent to the key and not to
   expect(cpa.requests).toHaveLength(1);
 });
 
+test("a catalog rejection while preparing a message stops the physical request", async () => {
+  await using cpa = serve(() => Response.json({ error: "Invalid API key" }, { status: 401 }));
+  connect(cpa.url);
+  const { message } = await send(model(), {
+    async onPayload() {
+      await expect(discoverModels(KEY)).rejects.toThrow("rejected this API key");
+    },
+  });
+  expect(message?.errorMessage).toContain("Run /cpa key");
+  expect(cpa.requests.map(({ path }) => path)).toEqual(["/v1/models?client_version=pi"]);
+});
+
 const REFRESH = "Run /cpa refresh";
 test.each<[string, (root: string) => void, string[], Model<Api>?]>([
   [
@@ -305,7 +317,8 @@ test("a change of the connection right before the request stops it, and the reas
   const { message, resolved } = await send(model(), { onPayload: () => connect(current.url) });
   expect(message).toMatchObject({
     stopReason: "error",
-    errorMessage: "The CLIProxyAPI connection changed during this request, so nothing more was sent.",
+    errorMessage:
+      "The CLIProxyAPI connection changed during this request, so nothing more was sent. Send the message again.",
   });
   expect(session.notices).toEqual([message?.errorMessage ?? ""]);
   expect([old.requests, current.requests, resolved]).toEqual([[], [], 1]);

@@ -8,7 +8,14 @@ import { withProfileLock } from "../profile/files.ts";
 import { explain, Refusal } from "../refusal.ts";
 import { routingText } from "../text/routing.ts";
 import { describeFailure, refreshModels } from "./main-session.ts";
-import { fits, prepareRefresh, stopAfterRejection } from "./refresh.ts";
+import {
+  beginRefresh,
+  fits,
+  isCurrent,
+  prepareRefresh,
+  type Refresh,
+  stopAfterRejection,
+} from "./refresh.ts";
 import { type Catalogs, fetchCatalogs, isKeyRejection, OwnersMissing } from "./request.ts";
 import { readSnapshot } from "./snapshot.ts";
 
@@ -73,9 +80,13 @@ async function change(ctx: Context, mode: RoutingMode, turn: Turn): Promise<bool
   if (connection.mode === mode && readSnapshot(connection.digest)?.mode === mode) return true;
 
   const target = { ...connection, mode };
-  const catalogs = await fetchFor(ctx, connection, target, key, turn.signal);
+  const operation = beginRefresh(connection);
+  const catalogs = await fetchFor(ctx, operation, target, key, turn.signal);
   // The refresh below uses these. Any session can start it as soon as the setting is saved.
-  const withdraw = await save(from, mode, turn, () => prepareRefresh(target, catalogs, () => {}));
+  const withdraw = await save(from, mode, turn, () => {
+    if (!isCurrent(operation)) throw new Refusal(routingText.changedMeanwhile);
+    return prepareRefresh(target, catalogs, () => {});
+  });
   // It can also throw, if the connection was changed at this very moment.
   const result = await refreshModels(ctx).catch((error: unknown) => ({ error }));
   withdraw?.();
@@ -88,18 +99,17 @@ const isFamily = (mode: RoutingMode) => mode === "family";
 /** Fetch what `target` needs. Until this has succeeded, nothing is changed. */
 async function fetchFor(
   ctx: Context,
-  connection: Connection,
+  operation: Refresh,
   target: Connection,
   key: string,
   signal: AbortSignal,
 ): Promise<Catalogs> {
   try {
-    return await fetchCatalogs(target, key, sameConnection(connection), signal);
+    return await fetchCatalogs(target, key, sameConnection(operation, "catalog"), signal);
   } catch (error) {
-    // The command that replaced this one asks for itself.
-    signal.throwIfAborted();
-    // If the old list cannot be deleted, the message below says that it is still in use.
-    if (isKeyRejection(error)) await stopAfterRejection(connection, error).catch(() => {});
+    if (isKeyRejection(error)) await stopAfterRejection(operation, error);
+    else signal.throwIfAborted();
+    if (!isCurrent(operation)) throw new Refusal(routingText.notChanged(routingText.changedMeanwhile));
     const reason = error instanceof OwnersMissing ? new Refusal(routingText.noOwners(error.reason)) : error;
     throw new Refusal(routingText.notChanged(describeFailure(ctx, reason)));
   }

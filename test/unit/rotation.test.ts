@@ -198,6 +198,22 @@ test("a change by another process during the check wins over a kept key", async 
   expect(profile.json(CONFIG)).toMatchObject({ baseUrl: "http://127.0.0.1:2", binding: other });
 });
 
+test("a login replaced during verification cannot be kept for a new address", async () => {
+  const { run, logins } = await connected("http://127.0.0.1:1");
+  const before = profile.read(CONFIG);
+  const elsewhere = await discoverAuthStorage();
+  stack.push(() => elsewhere.close());
+  await using next = serve(async () => {
+    await elsewhere.credentials.set("cliproxyapi", login(OTHER_KEY));
+    return catalog("a");
+  });
+  const { result } = await run(`url ${next.url}`, { choice: KEEP });
+  expect(next.requests).toEqual([sent(LIST, KEY)]);
+  expect(result).toContain("changed while this one was being checked");
+  expect(profile.read(CONFIG)).toBe(before);
+  expect(logins()).toEqual([login(OTHER_KEY)]);
+});
+
 test("a key that another process saved meanwhile is the one that is kept", async () => {
   await using next = serve(() => catalog("a"));
   const { run } = await connected("http://127.0.0.1:1");

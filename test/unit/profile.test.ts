@@ -135,6 +135,7 @@ test.each([
   profile.write(name, content);
   expect(providerConflict()).toContain(profile.path(name));
   expect(providerConflict()).toContain(reason);
+  expect(providerConflict()).toContain('Rename "cliproxyapi"');
   expect(providerConflict()).not.toContain(KEY);
 });
 

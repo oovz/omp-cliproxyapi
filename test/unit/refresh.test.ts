@@ -5,6 +5,7 @@ import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-regis
 import { describeFailure, refreshModels, watchModels } from "../../src/catalog/main-session.ts";
 import { updateConfig } from "../../src/profile/config.ts";
 import { trackSession } from "../../src/sessions.ts";
+import { inspectProfile } from "../../src/status/connection.ts";
 import { modelListStatus } from "../../src/status/model-list.ts";
 import { list, useRegistry } from "./registry.ts";
 import { CONFIG, SNAPSHOT, useEmptyProfile } from "./support.ts";
@@ -91,12 +92,14 @@ test.each<[string, () => Response, string, string]>([
     expect(text).toContain(reason);
     expect(text).toContain(rest);
     expect(offered()).toEqual(["a"]);
-    expect((await modelListStatus({ modelRegistry } as never)).join("\n")).toContain(`Last refresh: failed.`);
+    expect(modelListStatus(await inspectProfile({ modelRegistry })).join("\n")).toContain(
+      `Last refresh: failed.`,
+    );
 
     cpa.answer = () => list({ a: {}, b: {} });
     expect(await refreshModels({ modelRegistry })).toEqual({ models: 2 });
     expect(offered()).toEqual(["a", "b"]);
-    expect((await modelListStatus({ modelRegistry } as never)).join("\n")).not.toContain("Last refresh");
+    expect(modelListStatus(await inspectProfile({ modelRegistry })).join("\n")).not.toContain("Last refresh");
   },
 );
 
@@ -189,6 +192,7 @@ test("nothing is selected without a change, after a failure and for other provid
 
 test.each<[string, object]>([
   ["window", { context_window: 1000 }],
+  ["maximum window", { max_context_window: 400_000 }],
   ["output limit", { max_tokens: 1000 }],
   ["input types", { input_modalities: ["text", "image"] }],
   ["levels", LEVELS("low")],
@@ -438,6 +442,21 @@ test("a model that OMP merged with another one is not reported as gone", async (
   expect(session.notices).toEqual([]);
 });
 
+test("removing the selected base model still matters when its thinking variant survives", async () => {
+  const { cpa, modelRegistry, model, refreshByOmp, offered } = await connected();
+  const variant = { "pair-thinking": LEVELS("low", "high") };
+  cpa.answer = () => list({ pair: LEVELS("low", "high"), ...variant });
+  await refreshByOmp();
+  expect(offered()).toEqual(["pair"]);
+  const session = openSession(modelRegistry, { model: model("pair") });
+  session.session.level = "off";
+  await session.emit("session_start");
+  cpa.answer = () => list(variant);
+  await refreshByOmp();
+  expect(offered()).toEqual(["pair-thinking"]);
+  expect(session.notices).toEqual([expect.stringContaining("no longer offers pair,")]);
+});
+
 test("a failure that OMP does not show is reported only if it stops everything", async () => {
   const { cpa, modelRegistry, model, refreshByOmp } = await connected();
   const session = openSession(modelRegistry, { model: model("a") });
@@ -489,4 +508,13 @@ test("a protocol in modelOverrides does not cause a refresh at every start", asy
   await session.emit("session_start");
   expect(cpa.requests).toBe(0);
   expect([session.selected, session.notices]).toEqual([[], []]);
+  expect(await refreshModels({ modelRegistry })).toEqual({ models: 0, blocked: 1 });
+
+  // A landing by OMP is not awaited. An override lookup failure must still be reported.
+  profile.write("models.yml", "providers: {");
+  cpa.answer = () => list({ a: { context_window: 555_000 } });
+  await modelRegistry.refreshDiscoverableProviders(["cliproxyapi"], "online");
+  await Bun.sleep(0);
+  expect(session.notices.join()).toContain("models.yml");
+  expect(session.session.model?.contextWindow).toBe(555_000);
 });

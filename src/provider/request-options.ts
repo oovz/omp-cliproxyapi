@@ -15,7 +15,7 @@ export function requestOptions(
   return {
     ...options,
     headers: withoutKeys(options.headers),
-    fetch: checkedFetch(model, options.fetch, connection),
+    fetch: checkedFetch(model, options.fetch, connection, options.apiKey),
     // A WebSocket does not pass `fetch`. The adapter opens it, or sends on an open one, right after this
     // callback, which can take any time because extensions of the user run in it. So the connection is
     // checked again here. The address needs no check of its own: it was built from the connection, and the
@@ -45,7 +45,8 @@ export const checkedFetch = (
   model: Model<Api>,
   fetch: FetchImpl | undefined,
   connection: Connection,
-): FetchImpl => observedFetch(guardedFetch(transportFetch(model, fetch), sameConnection(connection)));
+  key: string | undefined,
+): FetchImpl => observedFetch(guardedFetch(transportFetch(model, fetch), sameConnection(connection), key));
 
 /** Headers from model settings must not replace or accompany the key that was checked. */
 export function withoutKeys(headers: Record<string, string> | undefined): Record<string, string> | undefined {

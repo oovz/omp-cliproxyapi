@@ -30,13 +30,15 @@ test.each([
 
 const CURRENT = "http://current:8317";
 
-test("an empty answer means the current address, and only that one is tried", () => {
-  expect(addressCandidates("", CURRENT)).toEqual([CURRENT]);
-  expect(addressCandidates("  ", "http://host/team/v1")).toEqual(["http://host/team/v1"]);
+test("a host named v1 does not supply a path", () => {
+  expect(addressCandidates("http://v1", CURRENT)).toEqual(["http://v1"]);
 });
 
 test("a new address with /v1 at the end is tried without it first", () => {
-  expect(addressCandidates("http://host/v1/", CURRENT)).toEqual(["http://host", "http://host/v1"]);
+  expect(addressCandidates(parseAddress("http://host/v1/"), CURRENT)).toEqual([
+    "http://host",
+    "http://host/v1",
+  ]);
   expect(addressCandidates("http://host/team/v1", CURRENT)).toEqual([
     "http://host/team",
     "http://host/team/v1",
@@ -49,5 +51,5 @@ test("any other new address is tried as it is", () => {
 });
 
 test("typing the current address again does not make it a new one", () => {
-  expect(addressCandidates("http://host/v1/", "http://host/v1")).toEqual(["http://host/v1"]);
+  expect(addressCandidates(parseAddress("http://host/v1/"), "http://host/v1")).toEqual(["http://host/v1"]);
 });

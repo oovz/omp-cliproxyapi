@@ -9,13 +9,14 @@ import { withProfileLock } from "../profile/files.ts";
 import { providerConflict } from "../profile/models-file.ts";
 import { explain, Refusal } from "../refusal.ts";
 import { connectionText } from "../text/connection.ts";
-import { type AuthStorage, type Connection, routingMode, usesRuntimeKey } from "./current.ts";
+import { addressCandidates } from "./address.ts";
+import { type AuthStorage, type Connection, routingMode, savedKey, usesRuntimeKey } from "./current.ts";
 
 export interface Proposal {
   /** Result of `beginConnecting`. Nothing is saved if the settings no longer match it at the end. */
   from: Config;
-  /** Service roots to try, from `addressCandidates`. */
-  candidates: string[];
+  /** The normalized address shown before asking for the key. */
+  address: string;
   /** Result of `parseKey`. */
   key: string;
   /** The key is the result of `savedKey`. Only the settings are written then. */
@@ -29,8 +30,7 @@ export interface Proposal {
 
 /** Check, before asking the user anything, that a new connection could be used. Throws a Refusal. */
 export function beginConnecting(storage: AuthStorage): Config {
-  const conflict = providerConflict();
-  if (conflict) throw new Refusal(conflict);
+  checkProvider();
   if (usesRuntimeKey(storage)) throw new Refusal(connectionText.runtimeKey);
   return readConfig();
 }
@@ -46,14 +46,20 @@ export async function connect(proposal: Proposal): Promise<{ connection: Connect
 
 /** What to tell the user once a connection is saved and the refresh after it has ended. */
 export function describeConnected(root: string, result: RefreshResult): string {
-  if ("models" in result) return connectionText.connected(root, result.models);
+  if ("models" in result) return connectionText.connected(root, result.models, result.blocked);
   return connectionText.connectedWithoutModels(root, explain(result.error));
 }
 
-async function verify({ from, candidates, key, signal }: Proposal) {
+function checkProvider(): void {
+  const conflict = providerConflict();
+  if (conflict) throw new Refusal(conflict);
+}
+
+async function verify({ from, address, key, signal }: Proposal) {
   const mode = routingMode(from);
   const errors: unknown[] = [];
-  for (const root of candidates) {
+  for (const root of addressCandidates(address, from.baseUrl)) {
+    checkProvider();
     try {
       return { root, catalogs: await fetchCatalogs({ root, mode }, key, candidateOnly(root, key), signal) };
     } catch (error) {
@@ -72,8 +78,10 @@ function save(
   catalogs: Catalogs,
 ): Promise<Connection> {
   return withProfileLock(async () => {
-    const now = readConfig();
-    if (!isUnchanged(now, from)) throw new Refusal(connectionText.changedMeanwhile);
+    // A logout or a second login need not touch our settings file.
+    const lostLogin = keepsKey && (await savedKey(storage)) !== key;
+    const now = beginConnecting(storage);
+    if (lostLogin || !isUnchanged(now, from)) throw new Refusal(connectionText.changedMeanwhile);
     // Escape after the last question only aborts the signal. OMP would still save what a login returns.
     signal?.throwIfAborted();
     const binding = createBinding(root, key);

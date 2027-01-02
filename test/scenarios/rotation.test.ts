@@ -124,6 +124,28 @@ scenario("C4", async (s) => {
   expect(await omp.filesContaining(rejected)).toEqual([]);
 });
 
+scenario("C4", "a rejected replacement key does not wait for the second list", async (s) => {
+  const { bench, omp } = await connected(s);
+  await using rpc = await omp.rpc({ args: MODEL });
+  await command(rpc, "/cpa routing on");
+  const before = await saved(omp);
+  bench.reset();
+  const release = Promise.withResolvers<void>();
+  const held = bench.proxy.inject({ path: OWNERSHIP_CATALOG, delay: release.promise });
+  const reject = Promise.withResolvers<void>();
+  const denied = bench.proxy.inject({ path: ENHANCED_CATALOG, respond: REJECTION, delay: reject.promise });
+  rpc.onDialog(KEY_QUESTION, { value: bench.keys.secondary });
+  const change = rpc.prompt("/cpa key", { timeout: 5_000 });
+  while (!held.fired || !denied.fired) await Bun.sleep(20);
+  reject.resolve();
+  expect(notices((await change).frames).at(-1)).toContain("rejected this API key");
+  expect(destinations(bench)).toEqual(["main:secondary"]);
+  release.resolve();
+  expect(await saved(omp)).toEqual(before);
+  expect((await rpc.prompt("Hello")).status).toBe("completed");
+  expect(bench.proxy.requests.at(-1)).toMatchObject({ method: "POST", keys: { authorization: "primary" } });
+});
+
 scenario("C5", "failures and cancelling keep the connection, success replaces it", async (s) => {
   const { bench, omp, main, team } = await connected(s);
   const { primary, secondary } = bench.keys;
@@ -291,6 +313,33 @@ scenario("C5", "a provider of the same name that was added to models.yml meanwhi
   expect(bench.proxy.requests).toEqual([]);
 });
 
+for (const during of ["input", "verification"]) {
+  scenario("C5", `a provider conflict during ${during} stops a new key`, async (s) => {
+    const { bench, omp, main, team } = await connected(s);
+    const before = await saved(omp);
+    await using tui = await omp.tui({ args: MODEL });
+    await converse(tui, bench, "main", "primary");
+    await tui.submit("/cpa key");
+    await askedForKey(tui, main);
+    const release = Promise.withResolvers<void>();
+    const held = bench.proxy.inject({ path: ENHANCED_CATALOG, delay: release.promise });
+    if (during === "verification") {
+      await enterKey(tui, main, bench.keys.secondary);
+      while (!held.fired) await Bun.sleep(20);
+    }
+    const cliproxyapi = { baseUrl: team, api: "openai-responses", models: [{ id: "other" }] };
+    await omp.writeAgentFile("models.yml", JSON.stringify({ providers: { cliproxyapi } }));
+    release.resolve();
+    if (during === "input") await enterKey(tui, main, bench.keys.secondary);
+    await tui.waitFor(wrapped("already defines a provider"));
+    expect(destinations(bench)).toEqual(during === "input" ? [] : ["main:secondary"]);
+    expect(held.fired).toBe(during === "input" ? 0 : 1);
+    expect(await saved(omp)).toEqual(before);
+    await rm(join(omp.agentDir, "models.yml"));
+    await converse(tui, bench, "main", "primary");
+  });
+}
+
 scenario("C5", "routing by model owner stays on and decides about the new service", async (s) => {
   const bench = await s.use(startBench());
   const omp = await s.omp();
@@ -332,6 +381,27 @@ async function twoProcesses(s: Scenario, bench: Bench, omp: OmpProfile) {
 }
 
 const FAMILY = { routeByModelFamily: true };
+
+scenario("C6", "a late rejection describes neither the new key nor the new list", async (s) => {
+  const { bench, omp, team } = await connected(s);
+  const [first, second] = await twoProcesses(s, bench, omp);
+  const release = Promise.withResolvers<void>();
+  const held = bench.proxy.inject({ port: "main", delay: release.promise, respond: REJECTION });
+  const late = [first, second].map((rpc) => command(rpc, "/cpa refresh"));
+  while (held.fired < 2) await Bun.sleep(20);
+  expect((await moveToTeam(first, bench)).at(-1)).toStartWith(`Connected to ${team}.`);
+  const after = await saved(omp);
+  release.resolve();
+  const [local, other] = await Promise.all(late);
+  expect(held.fired).toBe(2);
+  expect(local?.at(-1)).toContain("up to date");
+  expect(other?.at(-1)).toContain("discarded");
+  expect(notices(first.frames).concat(notices(second.frames)).join()).not.toContain("rejected");
+  expect(await saved(omp)).toEqual(after);
+  for (const rpc of [first, second]) expect((await rpc.prompt("Hello")).status).toBe("completed");
+  const posts = bench.proxy.requests.filter(({ method }) => method === "POST");
+  expect(posts).toMatchObject([1, 2].map(() => ({ port: "team", keys: { authorization: "secondary" } })));
+});
 
 scenario("C6", "replies that are running end where they began", async (s) => {
   const { bench, omp, team } = await connected(s);

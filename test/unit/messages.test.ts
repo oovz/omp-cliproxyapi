@@ -196,7 +196,8 @@ test("a request that is stopped halfway names the reason, and OMP does not repea
   const { message, resolved } = await send(model(), { onPayload: () => connect(current.url) });
   expect(message).toMatchObject({
     stopReason: "error",
-    errorMessage: "The CLIProxyAPI connection changed during this request, so nothing more was sent.",
+    errorMessage:
+      "The CLIProxyAPI connection changed during this request, so nothing more was sent. Send the message again.",
   });
   expect(session.notices).toEqual([message?.errorMessage ?? ""]);
   expect([old.requests, current.requests, resolved]).toEqual([[], [], 1]);

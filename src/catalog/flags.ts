@@ -12,11 +12,8 @@ const FLAGS = {
 
 export type Flags = Record<keyof typeof FLAGS, boolean>;
 
-export const readFlags = (model: CatalogModel): Flags => mapFlags((_name, field) => model[field] === true);
+export const readFlags = (model: CatalogModel): Flags =>
+  Object.fromEntries(Object.entries(FLAGS).map(([name, field]) => [name, model[field] === true])) as Flags;
 
 export const areFlags = (value: Record<string, unknown>): value is Flags =>
   Object.keys(FLAGS).every((name) => typeof value[name] === "boolean");
-
-function mapFlags(read: (name: string, field: string) => boolean): Flags {
-  return Object.fromEntries(Object.entries(FLAGS).map(([name, field]) => [name, read(name, field)])) as Flags;
-}

@@ -15,10 +15,14 @@ function bind(root: string, key = KEY) {
 /** A guarded fetch over one that only records. */
 function recorder(permit: Parameters<typeof guardedFetch>[1]) {
   const sent: { url: string; redirect?: string }[] = [];
-  const send = guardedFetch(async (input, init) => {
-    sent.push({ url: input instanceof Request ? input.url : String(input), redirect: init?.redirect });
-    return new Response(null, { status: 307, headers: { location: "http://elsewhere/" } });
-  }, permit);
+  const send = guardedFetch(
+    async (input, init) => {
+      sent.push({ url: input instanceof Request ? input.url : String(input), redirect: init?.redirect });
+      return new Response(null, { status: 307, headers: { location: "http://elsewhere/" } });
+    },
+    permit,
+    KEY,
+  );
   return { sent, send };
 }
 
@@ -69,6 +73,24 @@ test("after a change, a late request of the old operation goes neither to the ol
     await expect(send(url, { headers })).rejects.toThrow("changed during this request");
   }
   expect(sent).toEqual([]);
+});
+
+test("a key in another header or a URL still forbids following a redirect", async () => {
+  const key = "sample/+?code";
+  bind(ROOT, key);
+  let calls = 0;
+  const guarded = guardedFetch(
+    async (_input, init) => {
+      expect(init?.redirect).toBe("manual");
+      calls++;
+      return new Response(null, { status: 302 });
+    },
+    sameConnection(requireConnection(key)),
+    key,
+  );
+  await guarded(`${ROOT}/messages`, { headers: { "x-new-key": key } });
+  await guarded(`${ROOT}/messages?token=${encodeURIComponent(key)}`);
+  expect(calls).toBe(2);
 });
 
 test("a request without a key may go anywhere, unchanged", async () => {

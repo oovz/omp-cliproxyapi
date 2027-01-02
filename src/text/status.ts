@@ -1,4 +1,7 @@
 import { WEBSOCKET_SETTING } from "./host.ts";
+import { routingText } from "./routing.ts";
+
+const NO_ROW = "unknown, because no matching model in a usable list can be confirmed";
 
 const count = (models: number) => (models === 1 ? "1 model" : `${models} models`);
 const localTime = (time: Date) => time.toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
@@ -21,7 +24,7 @@ export const statusText = {
     count,
   },
   routing: {
-    label: "Routing by model owner",
+    label: routingText.name,
     on: "on",
     off: "off",
     unknown: "unknown, because the settings cannot be read",
@@ -39,6 +42,7 @@ export const statusText = {
 
   realModel: {
     label: "Model asked at the current thinking level",
+    uncertain: "unknown, because OMP can switch models when it uses external thinking",
     state: (id: string) => `${id}. OMP shows it and its counterpart as one model`,
   },
 
@@ -65,7 +69,7 @@ export const statusText = {
     modelOff: '"modelOverrides" in the OMP model settings turns WebSockets off for this model',
     settingOff: `${WEBSOCKET_SETTING} is off in OMP. To turn it on, open /settings and choose Providers. It also affects other providers`,
     noSetting: "SSE or WebSocket, because the OMP setting could not be read",
-    noRow: "unknown, because the saved model list does not contain this model",
+    noRow: NO_ROW,
     otherProtocol: "SSE, because only the OpenAI Responses protocol can use WebSockets",
   },
   instructions: {
@@ -76,7 +80,9 @@ export const statusText = {
   },
   effortUpdates: {
     label: "Thinking level updates",
-    on: "on, OMP sends a new level as an update within the conversation, so that the prompt cache stays usable. CLIProxyAPI can still turn it into an ordinary level, which is not visible here",
+    on: "on, OMP can send a new level as an update within the conversation to keep the prompt cache usable. CLIProxyAPI can still turn it into an ordinary level, which is not visible here",
+    noCache: "off, because the prompt cache is disabled",
+    unknown: "unknown, because the prompt cache setting could not be read",
     off: 'off, because CLIProxyAPI does not announce them for this model or "modelOverrides" in the OMP model settings turns them off. Every request names its level instead',
     noLevels: "do not apply, because the model has no thinking levels",
     otherProtocol: "do not apply to the protocol of this model",
@@ -85,7 +91,7 @@ export const statusText = {
     label: "Native grammar tools",
     on: "on, OMP tools with a grammar are sent in their native format",
     off: "off, CLIProxyAPI does not announce them for this model, so all tools are sent as functions",
-    unknown: "unknown, because the saved model list does not contain this model",
+    unknown: NO_ROW,
     otherProtocol: "do not apply to the protocol of this model",
   },
   cache: {

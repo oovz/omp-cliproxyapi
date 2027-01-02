@@ -1,3 +1,5 @@
+import { availability } from "./catalog.ts";
+
 const CONFIRM = "Run /login or /cpa key to confirm the connection.";
 
 export const connectionText = {
@@ -32,10 +34,10 @@ export const connectionText = {
   notSaved: (reason: string) => `The connection could not be saved. The previous one is unchanged. ${reason}`,
   notRestored: (reason: string, undoReason: string) =>
     `The connection could not be changed, and the previous settings could not be put back. CLIProxyAPI is stopped, so nothing is sent. To reconnect, run /login and enter the address and the API key again.\nCause: ${reason}\nCause of the failed undo: ${undoReason}`,
-  connected: (address: string, models: number) =>
-    models === 0
+  connected: (address: string, models: number, blocked?: number) =>
+    models === 0 && !blocked
       ? `Connected to ${address}, but it offers no models.`
-      : `Connected to ${address}. ${models === 1 ? "1 model is" : `${models} models are`} available.`,
+      : `Connected to ${address}. ${availability(models, blocked)}`,
   connectedWithoutModels: (address: string, reason: string) =>
     `Connected to ${address}, but the model list was not updated. Run /cpa refresh. ${reason}`,
 
@@ -47,11 +49,11 @@ export const connectionText = {
     "CLIProxyAPI cannot use a key from --api-key. Restart OMP without that option, then run /login if needed.",
   savedKeyVariable:
     "The saved API key is also the name of an environment variable, and OMP would send the value of the variable, so nothing was sent. Rename the variable and restart OMP, or run /login with another key.",
-  changedDuringRequest: "The CLIProxyAPI connection changed during this request, so nothing more was sent.",
+  changedDuringRequest:
+    "The CLIProxyAPI connection changed during this request, so nothing more was sent. Send the message again.",
   otherAddress: "A request to an address outside the CLIProxyAPI connection was stopped.",
 
   // Status
   address: (address: string) => `Address: ${address}`,
   stateConnected: "CLIProxyAPI is connected.",
-  stateUnconfirmed: `CLIProxyAPI is stopped because the saved key is not confirmed for this address. ${CONFIRM}`,
 };

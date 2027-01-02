@@ -175,7 +175,7 @@ const signIn: Operation = {
   paths: refresh.paths,
   run(key = KEY) {
     const { storage } = fakeStorage();
-    return connect({ from: beginConnecting(storage), candidates: [`${service.url}/team`], key, storage });
+    return connect({ from: beginConnecting(storage), address: `${service.url}/team`, key, storage });
   },
 };
 
@@ -422,7 +422,7 @@ function rejectOnce({ rejection, continues }: Operation, meanwhile: () => void) 
 }
 
 const CHANGES: [string, () => void, string][] = [
-  ["to another service", () => save(`${other.url}/team`, OTHER_KEY), "not confirmed"],
+  ["to another service", () => save(`${other.url}/team`, OTHER_KEY), "changed during this request"],
   [
     "to another service with the same key",
     () => save(`${other.url}/team`, KEY),
@@ -430,7 +430,7 @@ const CHANGES: [string, () => void, string][] = [
   ],
   // The old address is still below the new one.
   ["to the parent address", () => save(service.url, KEY), "changed during this request"],
-  ["to another key", () => save(`${service.url}/team`, OTHER_KEY), "not confirmed"],
+  ["to another key", () => save(`${service.url}/team`, OTHER_KEY), "changed during this request"],
   [
     "by signing in again in the same way",
     () => save(`${service.url}/team`, KEY),
@@ -576,7 +576,7 @@ test("a failed sign-in never repeats the key, whatever the service answers", asy
     await using cpa = serve(() => new Response(body, { status, statusText: echo }));
     const { storage } = fakeStorage();
     const from = beginConnecting(storage);
-    const error = await failure(connect({ from, candidates: [cpa.url], key: KEY, storage }));
+    const error = await failure(connect({ from, address: cpa.url, key: KEY, storage }));
     expect(error.name).toBe("Refusal");
     // The service did get the key and did send it back.
     expect(cpa.requests).toMatchObject([{ key: `Bearer ${KEY}` }]);

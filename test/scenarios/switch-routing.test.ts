@@ -40,7 +40,7 @@ const paths = (bench: Bench) => bench.proxy.requests.map(({ path }) => path).sor
 /** Send a message and expect it at `path`, and nothing else. */
 async function talk(bench: Bench, rpc: RpcSession, path: string, id = MODEL) {
   bench.proxy.requests.length = 0;
-  await rpc.request({ type: "set_model", provider: "cliproxyapi", modelId: id });
+  if (id !== MODEL) await rpc.request({ type: "set_model", provider: "cliproxyapi", modelId: id });
   expect(await rpc.prompt("Hello")).toMatchObject({ status: "completed", text: "OK" });
   expect(bench.proxy.requests).toMatchObject([{ method: "POST", path, body: { model: id } }]);
   bench.proxy.requests.length = 0;
@@ -118,6 +118,19 @@ scenario("R3", "on and off, each with a restart, and nothing to do the second ti
   }
   expect(others[0]).toContain("other/model openai-completions");
   for (const list of others) expect(list).toEqual(others[0] ?? []);
+});
+
+scenario("R3", "returning to a model does not lose a second protocol change", async (s) => {
+  const { bench, omp } = await connected(s);
+  await using rpc = await omp.rpc(SELECT);
+  await routing(rpc, "on", ON);
+  await talk(bench, rpc, CHAT);
+  await rpc.request({ type: "set_model", provider: "cliproxyapi", modelId: "acme/coder" });
+  await routing(rpc, "off", OFF);
+  await rpc.request({ type: "set_model", provider: "cliproxyapi", modelId: MODEL });
+  await talk(bench, rpc, RESPONSES);
+  await routing(rpc, "on", ON);
+  await talk(bench, rpc, CHAT);
 });
 
 scenario("R3", "input that is not on or off only shows the usage", async (s) => {
@@ -408,6 +421,90 @@ scenario("R6", async (s) => {
   ]);
   await talk(bench, rpc, CHAT, c);
   await talk(bench, rpc, RESPONSES, b);
+});
+
+scenario("R7", "a refresh across two changes cannot restore a removed model", async (s) => {
+  const { bench, omp } = await connected(s);
+  await using rpc = await omp.rpc(SELECT);
+  await talk(bench, rpc, RESPONSES);
+  const release = Promise.withResolvers<void>();
+  const old = bench.proxy.inject({ path: ENHANCED_CATALOG, times: 1, delay: release.promise });
+  const changed = bench.proxy.inject({
+    path: ENHANCED_CATALOG,
+    rewrite: ({ models }) => ({ models: models.filter(({ slug }: { slug: string }) => slug !== MODEL) }),
+  });
+  const late = command(rpc, "/cpa refresh");
+  while (!old.fired) await Bun.sleep(20);
+  await routing(rpc, "on", ["Routing by model owner: on", "Using OpenAI Responses: 1 model"]);
+  const off = command(rpc, "/cpa routing off");
+  while (await setting(omp)) await Bun.sleep(20);
+  release.resolve();
+  await Promise.all([late, off]);
+  expect([old.fired, changed.fired]).toEqual([1, 2]);
+  expect(paths(bench)).toEqual([OWNERS, ENHANCED, ENHANCED, ENHANCED]);
+  const turn = await rpc.prompt("Again");
+  expect(paths(bench)).toEqual([OWNERS, ENHANCED, ENHANCED, ENHANCED]);
+  expect(turn.error).toContain("does not contain this model");
+  expect((await offered(rpc)).own).toEqual(["cliproxyapi/acme/coder openai-responses"]);
+  expect(await mode(omp)).toBe("default");
+});
+
+const REJECTION = { status: 401, body: { error: "Invalid API key" } };
+
+scenario("D3", "a locked profile cannot hide a rejection or leave inference enabled", async (s) => {
+  const { bench, omp } = await connected(s);
+  await using rpc = await omp.rpc(SELECT);
+  await talk(bench, rpc, RESPONSES);
+  const before = await files(omp);
+  const held = await lock(omp);
+  const rejected = bench.proxy.inject({ path: ENHANCED_CATALOG, respond: REJECTION, times: 1 });
+  let shown: string[];
+  try {
+    shown = await command(rpc, "/cpa refresh");
+  } finally {
+    held.release();
+  }
+  expect(rejected.fired).toBe(1);
+  expect(await files(omp)).toEqual(before);
+  const turn = await rpc.prompt("Again");
+  expect(paths(bench)).toEqual([ENHANCED]);
+  expect(turn.error).toContain("Run /cpa key");
+  expect(shown).toEqual([expect.stringMatching(/rejected this API key.*\/cpa key\.\n.*nothing is sent/)]);
+  expect((await command(rpc, "/cpa status")).join()).toContain("rejected this API key");
+  await command(rpc, "/cpa refresh");
+  await talk(bench, rpc, RESPONSES);
+});
+
+scenario("R7", "a rejection ends the wait for owners even when another command follows", async (s) => {
+  const { bench, omp } = await connected(s);
+  await using rpc = await omp.rpc(SELECT);
+  await talk(bench, rpc, RESPONSES);
+  const release = Promise.withResolvers<void>();
+  const held = bench.proxy.inject({ path: OWNERSHIP_CATALOG, delay: release.promise });
+  const reject = Promise.withResolvers<void>();
+  const rejected = bench.proxy.inject({
+    path: ENHANCED_CATALOG,
+    respond: REJECTION,
+    times: 1,
+    delay: reject.promise,
+  });
+  // Off needs to fetch again once the rejected list is gone. Do not revalidate the key yet.
+  const down = bench.proxy.inject({ path: ENHANCED_CATALOG, respond: { status: 503 } });
+  const on = command(rpc, "/cpa routing on");
+  while (!held.fired || !rejected.fired) await Bun.sleep(20);
+  reject.resolve();
+  while (!bench.proxy.requests.some(({ client }) => client.status === 401)) await Bun.sleep(20);
+  await command(rpc, "/cpa status");
+  await command(rpc, "/cpa status");
+  await command(rpc, "/cpa routing off");
+  await on;
+  expect(notices(rpc.frames).join()).toContain("rejected this API key");
+  expect((await files(omp))[1]).toBeUndefined();
+  expect([held.fired, rejected.fired, down.fired]).toEqual([1, 1, 1]);
+  release.resolve();
+  const turn = await rpc.prompt("Again");
+  expect(turn.error).toContain("Run /cpa key");
+  expect(paths(bench)).toEqual([OWNERS, ENHANCED, ENHANCED]);
 });
 
 scenario("R7", "off while on is still waiting for an answer", async (s) => {

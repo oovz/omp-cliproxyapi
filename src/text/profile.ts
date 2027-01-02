@@ -11,10 +11,11 @@ export const profileText = {
   notJson: "it is not valid JSON",
   notYaml: "it is not valid YAML",
   notObject: "it must contain a JSON object",
+  notFields: (name?: string) => `${name ?? "the file"} is not a set of fields`,
   badField: (name: string) => `"${name}" has an invalid value`,
 
   providerDefined: (path: string) =>
     `CLIProxyAPI is off because ${path} already defines a provider named "cliproxyapi". ${RENAME} Until then, OMP itself can send a saved CLIProxyAPI key to the address in that file.`,
   unreadableModels: (path: string, reason: string) =>
-    `CLIProxyAPI is off because ${path} cannot be read, so it may define a provider named "cliproxyapi". Repair the file, then restart OMP. If it does define one, OMP itself can send a saved CLIProxyAPI key to the address there. Details: ${reason}`,
+    `CLIProxyAPI is off because ${path} cannot be read. Repair the file and check for a provider named "cliproxyapi". If present, OMP itself can send a saved CLIProxyAPI key to its address. ${RENAME} Details: ${reason}`,
 };

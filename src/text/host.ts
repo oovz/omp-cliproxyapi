@@ -2,6 +2,8 @@
 export const WEBSOCKET_SETTING = '"OpenAI Responses WebSockets"';
 
 export const hostText = {
+  providerName: "CLIProxyAPI",
+  missingMethods: (names: string[]) => `missing extension methods: ${names.join(", ")}`,
   untested: (current: string, tested: string) =>
     `OMP ${current} is untested with this version of omp-cliproxyapi. The latest tested version is ${tested}.`,
   unavailableCommand: "Show why CLIProxyAPI is unavailable",

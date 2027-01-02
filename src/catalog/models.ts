@@ -15,6 +15,9 @@ export const PROTOCOLS: readonly Protocol[] = [responses, chat, messages, gemini
 export type ModelRow = ProviderModelConfig & { supportsTools: boolean };
 
 const DEFAULT_CONTEXT_WINDOW = 128_000;
+// OMP writes both fields to the terminal as given.
+const safeName = (name: unknown): name is string =>
+  typeof name === "string" && name.length > 0 && !/[\p{Cc}\p{Bidi_Control}]/u.test(name);
 
 /** Models to show, and what to remember about them for sending. */
 export function describeCatalogs({ enhanced, ownership }: Catalogs): {
@@ -23,13 +26,13 @@ export function describeCatalogs({ enhanced, ownership }: Catalogs): {
 } {
   const protocolOf = protocolsByOwner(ownership);
   const models: ModelRow[] = [];
-  const rows: SnapshotRows = {};
+  const rows: SnapshotRows = Object.create(null);
   for (const model of enhanced) {
     const { slug, visibility } = model;
-    if (visibility !== "list" || typeof slug !== "string" || !slug) continue;
+    if (visibility !== "list" || !safeName(slug)) continue;
     const protocol = protocolOf(slug);
-    models.push(modelRow(slug, model, protocol));
     const announced = readAnnounced(model);
+    models.push(modelRow(slug, model, protocol, announced));
     rows[slug] = {
       ...{ api: protocol.api, ...readFlags(model) },
       ...(Object.keys(announced).length > 0 ? { announced } : {}),
@@ -52,15 +55,19 @@ function protocolsByOwner(ownership: CatalogModel[] = []): (id: string) => Proto
 }
 
 /** Translate one catalog row for OMP. Limits and levels are what CLIProxyAPI announces, not tested facts. */
-export function modelRow(id: string, model: CatalogModel, protocol: Protocol): ModelRow {
-  const { maxTokens, input: kinds = [], ...announced } = readAnnounced(model);
-  const contextWindow = announced.contextWindow ?? DEFAULT_CONTEXT_WINDOW;
+export function modelRow(
+  id: string,
+  model: CatalogModel,
+  protocol: Protocol,
+  announced = readAnnounced(model),
+): ModelRow {
+  const { maxTokens, input: kinds = [], contextWindow = DEFAULT_CONTEXT_WINDOW } = announced;
   const maxContextWindow = positiveInteger(model.max_context_window) ?? 0;
   const input = (["text", "image"] as const).filter((kind) => kinds.includes(kind));
   const thinking = thinkingLevels(model, protocol);
   return {
     id,
-    name: typeof model.display_name === "string" && model.display_name ? model.display_name : id,
+    name: safeName(model.display_name) ? model.display_name : id,
     api: protocol.api,
     input: input.length > 0 ? input : ["text"],
     contextWindow,

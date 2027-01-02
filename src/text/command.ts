@@ -1,4 +1,5 @@
 export const commandText = {
+  root: "/cpa",
   description: "Show and manage the CLIProxyAPI connection",
   needsInterface:
     "/cpa needs the OMP interface. Nothing was changed. Start omp without -p or --no-ui, then run /cpa there.",

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename } from "node:path";
 import { parseAddress } from "../connection/address.ts";
+import { processState } from "../process-state.ts";
 import { Refusal } from "../refusal.ts";
 import { profileText } from "../text/profile.ts";
 import { type Binding, isBinding } from "./binding.ts";
@@ -17,6 +18,10 @@ export interface Config {
 
 const DEFAULTS: Config = { baseUrl: "http://127.0.0.1:8317", routeByModelFamily: false };
 
+// File equality alone misses a change away and back. Other processes still use last publication wins.
+const revision = processState("settings-revision", () => ({ value: 0 }));
+export const configRevision = () => revision.value;
+
 /** Read the settings of the profile. Throws a Refusal if the file is damaged. */
 export function readConfig(): Config {
   const raw = parse(readText()) ?? {};
@@ -27,8 +32,7 @@ export function readConfig(): Config {
 }
 
 /** Whether the connection and the routing are still as they were read before. */
-export const isUnchanged = (now: Config, before: Config): boolean =>
-  Bun.deepEquals(now.binding, before.binding) && now.routeByModelFamily === before.routeByModelFamily;
+export const isUnchanged = (now: Config, before: Config): boolean => Bun.deepEquals(now, before);
 
 /**
  * Change some settings and keep everything else in the file, unknown fields included.
@@ -39,7 +43,12 @@ export async function updateConfig(change: Partial<Config>): Promise<() => Promi
   const before = readText();
   const next = { ...DEFAULTS, ...parse(before), ...change };
   await replaceFile(path, `${JSON.stringify(next, null, 2)}\n`);
-  return () => (before === undefined ? rm(path, { force: true }) : replaceFile(path, before));
+  revision.value++;
+  return async () => {
+    if (before === undefined) await rm(path, { force: true });
+    else await replaceFile(path, before);
+    revision.value++;
+  };
 }
 
 function readText(): string | undefined {

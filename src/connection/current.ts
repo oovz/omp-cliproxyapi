@@ -27,12 +27,15 @@ export const routingMode = (config: Config): RoutingMode =>
  * The connection that `key` belongs to, read again from the profile on every call. Throws a Refusal for any
  * key that was not verified with the current address, wherever it comes from.
  */
-export function requireConnection(key: string | undefined): Connection {
-  const config = readConfig();
+export function requireConnection(
+  key: string | undefined,
+  config = readConfig(),
+  storage?: AuthStorage,
+): Connection {
   if (!key) throw new Refusal(connectionText.notConnected);
   const { baseUrl: root, binding } = config;
   if (!binding || !bindingMatches(binding, root, key)) {
-    const storage = currentSession()?.modelRegistry.authStorage;
+    storage ??= currentSession()?.modelRegistry.authStorage;
     throw new Refusal((storage && keyObstacle(storage)) ?? connectionText.unconfirmed);
   }
   return { root, digest: binding.digest, mode: routingMode(config) };
@@ -49,7 +52,7 @@ export function usableConnection(key: string | undefined): Connection | undefine
 }
 
 /** Why OMP does not offer the saved key, if it has one but offers another text in its place. */
-export function keyObstacle(storage: AuthStorage): string | undefined {
+function keyObstacle(storage: AuthStorage): string | undefined {
   if (usesRuntimeKey(storage)) return connectionText.runtimeKey;
   // Confirming the key again would not help: OMP replaces it by the value of the variable every time.
   const saved = storage.credentials.get(PROVIDER_ID);

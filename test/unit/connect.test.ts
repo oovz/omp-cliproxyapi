@@ -12,12 +12,8 @@ import { CONFIG, catalog, fakeStorage, KEY, OTHER_KEY, SNAPSHOT, serve, useEmpty
 const profile = useEmptyProfile();
 
 /** Sign in to `root` the way the login does, without the questions. */
-async function signIn(
-  root: string,
-  key = KEY,
-  { candidates = [root], storage = fakeStorage().storage } = {},
-) {
-  return connect({ from: beginConnecting(storage), candidates, key, storage });
+async function signIn(address: string, key = KEY, { storage = fakeStorage().storage } = {}) {
+  return connect({ from: beginConnecting(storage), address, key, storage });
 }
 
 const rejected = () => Response.json({ error: "Invalid API key" }, { status: 401 });
@@ -45,15 +41,13 @@ test("the second candidate is used if the first one is wrong", async () => {
   await using cpa = serve((path) =>
     path.startsWith("/team/v1/v1/") ? catalog("a") : new Response("", { status: 404 }),
   );
-  const { connection } = await signIn("", KEY, { candidates: [`${cpa.url}/team`, `${cpa.url}/team/v1`] });
+  const { connection } = await signIn(`${cpa.url}/team/v1`);
   expect(connection.root).toBe(`${cpa.url}/team/v1`);
 });
 
 test("a rejected key is not tried at the second candidate", async () => {
   await using cpa = serve(rejected);
-  await expect(signIn("", KEY, { candidates: [cpa.url, `${cpa.url}/v1`] })).rejects.toThrow(
-    "rejected this API key",
-  );
+  await expect(signIn(`${cpa.url}/v1`)).rejects.toThrow("rejected this API key");
   expect(cpa.requests).toHaveLength(1);
 });
 
@@ -61,8 +55,7 @@ test("if both candidates fail, a real answer is reported before a wrong path", a
   await using cpa = serve(
     (path) => new Response("", { status: path.startsWith("/team/v1/v1/") ? 500 : 404 }),
   );
-  const candidates = [`${cpa.url}/team`, `${cpa.url}/team/v1`];
-  await expect(signIn("", KEY, { candidates })).rejects.toThrow("HTTP 500");
+  await expect(signIn(`${cpa.url}/team/v1`)).rejects.toThrow("HTTP 500");
 });
 
 test("if OMP cannot save the key, the previous settings come back", async () => {
@@ -83,26 +76,27 @@ test("cancelling while the address is being checked saves nothing", async () => 
   });
   const { storage, saved } = fakeStorage();
   const from = beginConnecting(storage);
-  const attempt = connect({ from, candidates: [cpa.url], key: KEY, storage, signal: cancelled.signal });
+  const attempt = connect({ from, address: cpa.url, key: KEY, storage, signal: cancelled.signal });
   await expect(attempt).rejects.toThrow("cancelled by the user");
   expect(cpa.requests).toHaveLength(1);
   expect(saved).toEqual([]);
   expect(profile.read(CONFIG)).toBeUndefined();
 });
 
-test.each([{ routeByModelFamily: true }, { binding: createBinding("http://elsewhere", OTHER_KEY) }])(
-  "a change by someone else during the check wins: %j",
-  async (change) => {
-    await using cpa = serve(async () => {
-      await updateConfig(change);
-      return catalog("a");
-    });
-    const { storage, saved } = fakeStorage();
-    await expect(signIn(cpa.url, KEY, { storage })).rejects.toThrow("Try again");
-    expect(saved).toEqual([]);
-    expect(profile.json(CONFIG)).toMatchObject({ baseUrl: "http://127.0.0.1:8317", ...change });
-  },
-);
+test.each([
+  { baseUrl: "http://elsewhere" },
+  { routeByModelFamily: true },
+  { binding: createBinding("http://elsewhere", OTHER_KEY) },
+])("a change by someone else during the check wins: %j", async (change) => {
+  await using cpa = serve(async () => {
+    await updateConfig(change);
+    return catalog("a");
+  });
+  const { storage, saved } = fakeStorage();
+  await expect(signIn(cpa.url, KEY, { storage })).rejects.toThrow("Try again");
+  expect(saved).toEqual([]);
+  expect(profile.json(CONFIG)).toMatchObject({ baseUrl: "http://127.0.0.1:8317", ...change });
+});
 
 test("nothing starts with --api-key, a provider of the same name or damaged settings", () => {
   const { storage } = fakeStorage();
@@ -234,6 +228,24 @@ test("a list of another process with the same time is not taken for the own one"
   profile.write(SNAPSHOT, { ...own, rows: { foreign: rows.own } });
   release.resolve();
   await expect(late).rejects.toThrow("discarded");
+});
+
+test("an address edit alone invalidates pending refreshes, including rejections", async () => {
+  let answer = () => catalog("old");
+  await using cpa = serve(() => answer());
+  await signIn(cpa.url);
+  await discoverModels(KEY);
+  const confirmed = profile.json(CONFIG);
+  const saved = profile.read(SNAPSHOT);
+  for (const result of [() => catalog("new"), rejected]) {
+    profile.write(CONFIG, confirmed);
+    answer = () => {
+      profile.write(CONFIG, { ...confirmed, baseUrl: `${cpa.url}/other` });
+      return result();
+    };
+    await expect(discoverModels(KEY)).rejects.toThrow("discarded");
+    expect(profile.read(SNAPSHOT)).toBe(saved);
+  }
 });
 
 test("a late answer is an error if this process has published nothing newer", async () => {

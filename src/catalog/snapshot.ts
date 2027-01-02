@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import type { RoutingMode } from "../connection/current.ts";
+import { processState } from "../process-state.ts";
 import { readConfig } from "../profile/config.ts";
 import { profileFile, replaceFile } from "../profile/files.ts";
 import { Refusal } from "../refusal.ts";
@@ -28,8 +29,17 @@ export interface Snapshot {
   rows: SnapshotRows;
 }
 
+// Refusing the snapshot cannot depend on whether we can lock the profile or remove the file.
+const refusals = processState("rejected", () => new Map<string, unknown>());
+export const rejection = (digest: string) => refusals.get(digest);
+
+export function rejectKey(digest: string, error: unknown): void {
+  refusals.set(digest, error);
+}
+
 /** The snapshot of this connection, or undefined if there is none or it cannot be used. */
 export function readSnapshot(digest: string): Snapshot | undefined {
+  if (refusals.has(digest)) return undefined;
   try {
     const value = JSON.parse(readFileSync(profileFile.snapshot(), "utf8"));
     return isSnapshot(value) && value.digest === digest ? value : undefined;
@@ -52,6 +62,10 @@ export function currentSnapshot(): Snapshot | undefined {
 /** Call it inside `withProfileLock`. */
 export function writeSnapshot(snapshot: Snapshot): Promise<void> {
   return replaceFile(profileFile.snapshot(), `${JSON.stringify(snapshot, null, 2)}\n`);
+}
+
+export function acceptKey(digest: string): void {
+  refusals.delete(digest);
 }
 
 /** Call it inside `withProfileLock`. */

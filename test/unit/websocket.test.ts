@@ -180,7 +180,8 @@ test.each<[string, (handshake: Handshake) => void]>([
   expect(session.notices).toEqual([]);
 });
 
-const CHANGED = "The CLIProxyAPI connection changed during this request, so nothing more was sent.";
+const CHANGED =
+  "The CLIProxyAPI connection changed during this request, so nothing more was sent. Send the message again.";
 
 // OMP opens the WebSocket itself, so this must hold although no request of ours is involved.
 test("a change of the connection right before the handshake stops it", async () => {
@@ -193,7 +194,6 @@ test("a change of the connection right before the handshake stops it", async () 
 
   // To another service, and to a parent of the old address with the same key.
   for (const root of [current.url, old.url]) {
-    session.notices.length = 0;
     connect(`${old.url}/team`);
     const answer = await send({
       ...conversation(),

@@ -28,6 +28,7 @@ async function run(input: string, ctx: ExtensionCommandContext, pi: ExtensionAPI
     if (!name) return say(ctx, await overview(ctx, pi), "info");
     const subcommand = SUBCOMMANDS.find((candidate) => candidate.name === name);
     if (!subcommand) throw new Refusal(commandText.unknown(usages()));
+    if (args.length > 0 && !subcommand.takesArgument) throw new Refusal(commandText.usage(subcommand.usage));
     await subcommand.run(args, ctx, pi);
   } catch (error) {
     if (!(error instanceof Refusal)) throw error;
@@ -41,4 +42,4 @@ async function overview(ctx: ExtensionCommandContext, pi: ExtensionAPI): Promise
   return [...status, "", commandText.commands, ...commands].join("\n");
 }
 
-const usages = () => ["/cpa", ...SUBCOMMANDS.map(({ usage }) => usage)];
+const usages = () => [commandText.root, ...SUBCOMMANDS.map(({ usage }) => usage)];

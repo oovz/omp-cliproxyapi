@@ -176,13 +176,13 @@ scenario("C2", "refused sign-ins say why and save nothing", async (s) => {
   const root = bench.proxy.url("main");
   const { primary, rejected } = bench.keys;
   const omp = await s.omp({ env: { BENCH_VARIABLE_NAME: "another value" } });
-  const tui = await omp.tui();
-
-  // Each case fails with its own reason, so a message left on the screen cannot pass for the next one.
+  // Keep all the refusals in view so repeated diagnostics must appear once more.
+  const tui = await omp.tui({ rows: 180 });
   const refuse = async (address: string, key: string, reason: string, requests: number) => {
     bench.proxy.requests.length = 0;
+    const count = tui.screen().split(reason).length;
     await answerLogin(tui, key, address);
-    await tui.waitFor(reason);
+    await tui.waitFor(new RegExp(`(?:${RegExp.escape(reason)}[\\s\\S]*?){${count}}`));
     await tui.waitUntilGone("to submit");
     expect([reason, bench.proxy.requests.length]).toEqual([reason, requests]);
   };

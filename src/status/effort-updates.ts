@@ -2,11 +2,12 @@ import type { Model } from "@oh-my-pi/pi-ai/types";
 import { statusText } from "../text/status.ts";
 import { optimization } from "./optimization.ts";
 
-const { label, on, off, noLevels, otherProtocol } = statusText.effortUpdates;
+const { label, on, off, noLevels, otherProtocol, noCache, unknown } = statusText.effortUpdates;
 
-/** OMP inserts the updates itself and looks only at its own model, which the user's `modelOverrides` can change. */
-export const effortUpdatesStatus = optimization(label, (model) => {
+/** OMP needs both model support and a routing session, which disabling the prompt cache removes. */
+export const effortUpdatesStatus = optimization(label, ({ model, cache }) => {
   if (model.api !== "openai-responses") return otherProtocol;
   if (!model.reasoning) return noLevels;
-  return (model as Model<"openai-responses">).compat.supportsConfigurationUpdate ? on : off;
+  if (!(model as Model<"openai-responses">).compat.supportsConfigurationUpdate) return off;
+  return cache === undefined ? unknown : cache ? on : noCache;
 });
