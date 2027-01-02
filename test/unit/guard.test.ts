@@ -50,7 +50,7 @@ async function send(fetchImpl: FetchImpl, [input, init]: Call) {
   return takeArrivals();
 }
 
-const inUse = () => guardedFetch(fetch, sameConnection(requireConnection(KEY)));
+const inUse = () => guardedFetch(fetch, sameConnection(requireConnection(KEY)), KEY);
 
 /** `call` must be refused before anything is sent. Returns what arrives without the guard. */
 async function refused(call: () => Call, reason: string, guarded = inUse()) {
@@ -105,6 +105,26 @@ test.each(WAYS)("%s: every key header is seen in every spelling", async (_name, 
       path: "/team/v1/models",
       keys: { [lower]: confirmed[header] ?? "" },
     });
+  }
+});
+
+test("even an unfamiliar credential header or a key in a URL requires the confirmed destination", async () => {
+  const path = "/somewhere";
+  const seen: string[] = [];
+  await using foreign = await startReceiver({
+    answer(request) {
+      seen.push(String(request.headers["x-future-key"] ?? request.url));
+    },
+  });
+  const url = foreign.url + path;
+  const keyHeader = { "x-future-key": `Token ${KEY}` };
+  for (const guarded of [inUse(), guardedFetch(fetch, candidateOnly(root, KEY), KEY)]) {
+    await expect(send(guarded, [new Request(url, { headers: keyHeader })])).rejects.toThrow("outside");
+    await expect(send(guarded, [`${url}?token=${KEY}`])).rejects.toThrow("outside");
+    expect(seen).toEqual([]);
+    await send(fetch, [new Request(url, { headers: keyHeader })]);
+    await send(fetch, [`${url}?token=${KEY}`]);
+    expect(seen.splice(0)).toEqual([`Token ${KEY}`, `${path}?token=${KEY}`]);
   }
 });
 
@@ -211,7 +231,7 @@ const OUTSIDE: [string, () => string, string][] = [
 
 test.each(OUTSIDE)("%s is outside the address", async (_name, target, path) => {
   const headers = { authorization: MINE };
-  for (const guarded of [inUse(), guardedFetch(fetch, candidateOnly(root, KEY))]) {
+  for (const guarded of [inUse(), guardedFetch(fetch, candidateOnly(root, KEY), KEY)]) {
     // A URL and a Request have the path already resolved, a string has not.
     for (const call of [
       (): Call => [target(), { headers }],
@@ -228,7 +248,7 @@ test("the same host and port with the other scheme is outside the address", asyn
   confirm(plain);
   const init = { headers: { authorization: MINE }, tls: { ca: certificate.cert } };
   const call = (): Call => [`${encrypted.url}/v1/models`, init];
-  for (const guarded of [inUse(), guardedFetch(fetch, candidateOnly(plain, KEY))]) {
+  for (const guarded of [inUse(), guardedFetch(fetch, candidateOnly(plain, KEY), KEY)]) {
     expect(await refused(call, "outside", guarded)).toEqual({
       path: "/v1/models",
       keys: { authorization: MINE },
@@ -245,7 +265,7 @@ test.each<[string, () => string, string]>([
   const headers = { authorization: MINE };
   // A slash at the end of the address makes no difference.
   for (const address of [root, `${root}/`]) {
-    for (const guarded of [inUse(), guardedFetch(fetch, candidateOnly(address, KEY))]) {
+    for (const guarded of [inUse(), guardedFetch(fetch, candidateOnly(address, KEY), KEY)]) {
       expect(await send(guarded, [target(), { headers }])).toEqual([{ path, keys: headers }]);
     }
   }
@@ -278,7 +298,7 @@ test.each([
   const headers = { authorization: MINE };
   const call = (): Call => [`${root}/${dots}team2/models`, { headers }];
   const { pathname } = new URL(`${root}/${dots}team2/models`);
-  for (const guarded of [inUse(), guardedFetch(fetch, candidateOnly(root, KEY))]) {
+  for (const guarded of [inUse(), guardedFetch(fetch, candidateOnly(root, KEY), KEY)]) {
     expect(await refused(call, "outside", guarded)).toEqual({ path: pathname, keys: headers });
   }
 });

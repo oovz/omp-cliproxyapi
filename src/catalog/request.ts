@@ -101,7 +101,7 @@ async function requestList(
 ): Promise<Record<string, unknown>> {
   // OMP builds its fetch for a model, but reads only the provider here, to find proxy settings.
   const model = { provider: PROVIDER_ID, api: "openai-responses", baseUrl: root } as Model<Api>;
-  const send = guardedFetch(transportFetch(model, undefined), permit);
+  const send = guardedFetch(transportFetch(model, undefined), permit, key);
   const timeout = AbortSignal.timeout(TIMEOUT_SECONDS * 1000);
   let status: number;
   let body: string;

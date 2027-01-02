@@ -422,7 +422,7 @@ function rejectOnce({ rejection, continues }: Operation, meanwhile: () => void) 
 }
 
 const CHANGES: [string, () => void, string][] = [
-  ["to another service", () => save(`${other.url}/team`, OTHER_KEY), "not confirmed"],
+  ["to another service", () => save(`${other.url}/team`, OTHER_KEY), "changed during this request"],
   [
     "to another service with the same key",
     () => save(`${other.url}/team`, KEY),
@@ -430,7 +430,7 @@ const CHANGES: [string, () => void, string][] = [
   ],
   // The old address is still below the new one.
   ["to the parent address", () => save(service.url, KEY), "changed during this request"],
-  ["to another key", () => save(`${service.url}/team`, OTHER_KEY), "not confirmed"],
+  ["to another key", () => save(`${service.url}/team`, OTHER_KEY), "changed during this request"],
   [
     "by signing in again in the same way",
     () => save(`${service.url}/team`, KEY),

@@ -180,7 +180,8 @@ test.each<[string, (handshake: Handshake) => void]>([
   expect(session.notices).toEqual([]);
 });
 
-const CHANGED = "The CLIProxyAPI connection changed during this request, so nothing more was sent.";
+const CHANGED =
+  "The CLIProxyAPI connection changed during this request, so nothing more was sent. Send the message again.";
 
 // OMP opens the WebSocket itself, so this must hold although no request of ours is involved.
 test("a change of the connection right before the handshake stops it", async () => {

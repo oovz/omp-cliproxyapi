@@ -250,33 +250,31 @@ async function change(rpc: RpcSession, bench: Bench, line: string, key: string) 
 interface Change {
   line(bench: Bench): string;
   key: string;
-  /** Why the request that was waiting is not sent. */
-  reason: string;
   /** Where the next request goes, and with which key. */
   next: { path: string; port: string; keys: { authorization: string } };
 }
 
 const secondary = { authorization: "secondary" };
-const OTHER_KEY = "The saved key is not confirmed for the current CLIProxyAPI address, so nothing was sent.";
+const CHANGED =
+  "The CLIProxyAPI connection changed during this request, so nothing more was sent. Send the message again.";
 const CHANGES: Record<string, Change> = {
   "another key for the same address": {
-    ...{ line: () => "/cpa key", key: NEW, reason: OTHER_KEY },
+    ...{ line: () => "/cpa key", key: NEW },
     next: { port: "main", path: "/deep/v1/responses", keys: secondary },
   },
   "another address and key": {
-    ...{ line: (bench) => `/cpa url ${bench.proxy.url("team")}`, key: NEW, reason: OTHER_KEY },
+    ...{ line: (bench) => `/cpa url ${bench.proxy.url("team")}`, key: NEW },
     next: { port: "team", path: "/team/v1/v1/responses", keys: secondary },
   },
   // The old address lies below the new one and the key is still right, so neither of them shows the change.
   "the parent of the old address with the same key": {
     ...{ line: (bench) => `/cpa url ${bench.proxy.url("main")}`, key: KEEP },
-    reason: "The CLIProxyAPI connection changed during this request, so nothing more was sent.",
     next: { port: "main", path: "/v1/responses", keys: { authorization: "primary" } },
   },
 };
 const OLD = { port: "main", path: "/deep/v1/responses", keys: { authorization: "primary" } };
 
-for (const [name, { line, key, reason, next }] of Object.entries(CHANGES)) {
+for (const [name, { line, key, next }] of Object.entries(CHANGES)) {
   scenario("W6", `${name} while a WebSocket is open`, async (s) => {
     const { bench, rpc } = await start(s, { address: CHILD });
     for (const text of ["Hello", "Go on"]) expect(await rpc.prompt(text)).toMatchObject(completed);
@@ -306,7 +304,7 @@ for (const [name, { line, key, reason, next }] of Object.entries(CHANGES)) {
     await change(rpc, bench, line(bench), key);
     expect(attempts(bench)).toEqual(["handshake null"]);
     release.resolve();
-    expect(await waiting).toMatchObject({ status: "error", error: expect.stringContaining(reason) });
+    expect(await waiting).toMatchObject({ status: "error", error: expect.stringContaining(CHANGED) });
     await Bun.sleep(SETTLE_MS);
     expect(attempts(bench)).toEqual(["handshake 405"]);
     expect(bench.upstreams.codex.requests).toEqual([]);

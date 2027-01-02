@@ -105,7 +105,7 @@ async function fetchFor(
   signal: AbortSignal,
 ): Promise<Catalogs> {
   try {
-    return await fetchCatalogs(target, key, sameConnection(operation), signal);
+    return await fetchCatalogs(target, key, sameConnection(operation, "catalog"), signal);
   } catch (error) {
     if (isKeyRejection(error)) await stopAfterRejection(operation, error);
     else signal.throwIfAborted();

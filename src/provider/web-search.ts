@@ -32,7 +32,8 @@ export const webSearch: WebSearch = async (params) => {
 
 async function prepare(params: SearchParams): Promise<() => ReturnType<WebSearch>> {
   const { model, modelRegistry, sessionId, signal } = params;
-  const connection = requireConnection(await modelRegistry.getApiKey(model, sessionId, { signal }));
+  const key = await modelRegistry.getApiKey(model, sessionId, { signal });
+  const connection = requireConnection(key);
   const { sending, modelId } = requireRoute(connection, model, () => askedModel(params));
   const engine = await hostSearch(model);
   return () =>
@@ -47,7 +48,7 @@ async function prepare(params: SearchParams): Promise<() => ReturnType<WebSearch
         headers: undefined,
         resolveHeaders: async (signal) => withoutKeys(await modelRegistry.resolveModelHeaders(model, signal)),
       },
-      fetch: checkedFetch(model, params.fetch, connection),
+      fetch: checkedFetch(model, params.fetch, connection, key),
     });
 }
 

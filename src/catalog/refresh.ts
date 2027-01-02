@@ -159,7 +159,11 @@ async function refresh(connection: Refresh, key: string): Promise<ModelRow[]> {
   try {
     const models =
       (prepared && (await publish(connection, prepared.catalogs, true))) ??
-      (await publish(connection, await fetchCatalogs(connection, key, sameConnection(connection)), false));
+      (await publish(
+        connection,
+        await fetchCatalogs(connection, key, sameConnection(connection, "catalog")),
+        false,
+      ));
     if (models && isCurrent(connection)) {
       prepared?.report({ models: models.length }, connection);
       return models;
