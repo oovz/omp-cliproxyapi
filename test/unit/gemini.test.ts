@@ -235,9 +235,8 @@ test("every request of a reply asks the chosen model of a pair, and no other add
     `${baseUrl}/models/pairs:streamGenerateContent?alt=sse`,
     `${cpa.url}/v1/models/pair:streamGenerateContent?alt=sse`,
   ]) {
-    session.notices.length = 0;
     await expect(ask(address)).rejects.toThrow("so nothing was sent");
-    expect(session.notices).toHaveLength(1);
+    expect(session.notices).toEqual([expect.stringContaining("so nothing was sent")]);
   }
   expect(cpa.requests).toHaveLength(2);
 });
@@ -353,7 +352,7 @@ test("text arrives while the rest of the reply is still open", async () => {
   await using cpa = serve(() => {
     const body = new ReadableStream({
       async start(controller) {
-        // The end of the first event has not arrived yet, but that must not hold the text of an earlier one.
+        // A complete text event must reach the caller before the final event arrives.
         controller.enqueue(encoder.encode(HALF));
         await more.promise;
         controller.enqueue(encoder.encode(DONE));

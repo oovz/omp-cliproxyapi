@@ -3,7 +3,7 @@ import { startForwardProxy } from "../bench/forward-proxy.ts";
 import { startBench } from "../bench/index.ts";
 import { temporaryDirectory, writePlugin } from "../drivers/fixtures.ts";
 import { scenario } from "../runner/scenario.ts";
-import { oldExtension } from "./support.ts";
+import { activeLogins, oldExtension } from "./support.ts";
 
 const MODEL = "acme/coder";
 /** Only the old extension uses this name, so OMP can know it only from the model list it cached. */
@@ -69,11 +69,10 @@ scenario("C11", async (s) => {
     expect(await tui.exit()).toBe(0);
   }
 
-  // Neither a request nor a handshake reached the old address or any other.
+  // Neither a request nor a handshake reached the old service.
   expect(bench.proxy.requests).toEqual([]);
   expect(bench.upstreams.codex.requests).toEqual([]);
-  // OMP does try to connect early, but only to the placeholder address, which no server can have. A proxy
-  // is asked for a tunnel to it and never gets a request with headers, which is where the key would be.
+  // This ordinary proxy refuses CONNECT. A trusted TLS-intercepting proxy could read the key.
   const { attempts } = external;
   expect(attempts.filter(({ method }) => method !== "CONNECT")).toEqual([]);
   expect(attempts.filter(({ keys }) => keys.length > 0)).toEqual([]);
@@ -81,5 +80,6 @@ scenario("C11", async (s) => {
   expect(own.filter(({ target }) => target !== "cliproxyapi.invalid:443")).toEqual([]);
   console.log(`C11: ${own.length} tunnels to the placeholder address requested, 0 handshakes, 0 requests`);
   // The old login is still where OMP keeps logins, and nowhere else.
+  expect(activeLogins(omp)).toMatchObject([{ key }]);
   for (const path of await omp.filesContaining(key)) expect(path).toMatch(/^home\/\.omp\/agent\/agent\.db/);
 });

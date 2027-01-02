@@ -1,11 +1,12 @@
 import { expect } from "bun:test";
+import { join } from "node:path";
 import { type Bench, type ChannelModel, startBench } from "../bench/index.ts";
 import { ENHANCED_CATALOG } from "../bench/proxy.ts";
 import type { Fact } from "../bench/record.ts";
 import type { RpcSession } from "../drivers/index.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
 import { PROTOCOL_CASES, type ProtocolCase, pathOf } from "./protocol-cases.ts";
-import { ageModels, CONFIG, notices, SNAPSHOT, signIn, wrapped } from "./support.ts";
+import { ageModels, CONFIG, notices, SNAPSHOT, signIn, toolsRun, wrapped } from "./support.ts";
 
 /** Time for anything OMP or the extension might still send. */
 const SETTLE_MS = 2_000;
@@ -153,10 +154,12 @@ for (const protocol of PROTOCOL_CASES) {
         await setLevel(rpc, level);
         bench.proxy.requests.length = 0;
         upstream.requests.length = 0;
-        upstream.enqueue({ tools: [{ name: "bash", arguments: { command: "echo run" } }] });
+        const file = `${alias.split("/").at(-1)}-${level}.txt`;
+        upstream.enqueue({ tools: [{ name: "bash", arguments: { command: `echo run >> ${file}` } }] });
         const turn = await rpc.prompt("Hello");
         expect(turn).toMatchObject({ status: "completed", text: "OK" });
-        expect(turn.frames.filter(({ type }) => type === "tool_execution_start")).toHaveLength(1);
+        expect(toolsRun(turn.frames)).toEqual(["bash"]);
+        expect(await Bun.file(join(omp.projectDir, file)).text()).toBe("run\n");
         const path = pathOf(protocol, alias);
         expect(
           bench.proxy.requests.map((request) => [request.path, request.body?.model, sentFields(request)]),
@@ -236,7 +239,8 @@ for (const protocol of PROTOCOL_CASES.filter(({ reasoning }) => reasoning.scenar
   });
 }
 
-const [responses] = PROTOCOL_CASES as [ProtocolCase];
+const responses = PROTOCOL_CASES.find(({ name }) => name === "responses");
+if (!responses) throw new Error("No Responses case");
 
 scenario("P8/responses", "tools and status follow the model that is really asked", async (s) => {
   const models = ["pair", "pair-thinking"].map((alias) => ({
@@ -256,6 +260,43 @@ scenario("P8/responses", "tools and status follow the model that is really asked
     expect(body?.tools.filter(({ name }) => name === "edit")).toEqual([{ type, name: "edit" }]);
     expect(await status(rpc)).toContain(`\n${line}`);
   }
+});
+
+scenario("D9", "external thinking can override the selected half of a pair", async (s) => {
+  const aliases = ["plain", "pair", "pair-thinking"];
+  const models = aliases.map((alias) => ({
+    name: "unknown-model",
+    alias,
+    thinking: { levels: ["low", "high"] },
+  }));
+  const bench = await s.use(startBench({ channels: [{ kind: "codex", models }] }));
+  const omp = await s.omp({
+    settings: { externalThinking: true, "providers.openaiResponsesWebsockets": true },
+  });
+  announce(bench, (row) => ({
+    ...row,
+    supports_openai_grammar_tools: row.slug === "pair-thinking",
+    prefer_websockets: row.slug === "pair-thinking",
+  }));
+  await signIn(omp, bench);
+  await using rpc = await omp.rpc({ args: select("plain") });
+  await rpc.request({ type: "new_session" });
+  await choose(rpc, "plain");
+  await rpc.request({ type: "new_session" });
+  await choose(rpc, "pair");
+  await setLevel(rpc, "high");
+  bench.reset();
+  const shown = await status(rpc);
+  expect(shown).toContain("external thinking");
+  expect(shown).not.toContain("pair-thinking");
+  expect(shown).toContain("Transport: unknown");
+  expect(shown).toContain("Native grammar tools: unknown");
+  expect(bench.proxy.requests).toEqual([]);
+  const { body, method } = await ask(bench, rpc);
+  expect(method).toBe("POST");
+  expect(body?.tools.map(({ name }) => name)).toContain("think");
+  expect(body?.model).toBe("pair");
+  expect(body?.tools.filter(({ name }) => name === "edit")).toEqual([{ type: "function", name: "edit" }]);
 });
 
 scenario("P7", "a refresh removes the chosen level", async (s) => {

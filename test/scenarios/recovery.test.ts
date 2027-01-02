@@ -100,7 +100,7 @@ scenario("C7", "OMP cannot save the key", async (s) => {
   await expectConnected(omp, bench);
 });
 
-for (const way of ["omp login", "/cpa key"] as const) {
+for (const way of ["omp login", "/cpa key", "/login"] as const) {
   scenario("C7", `OMP ended between the two steps of saving, then ${way}`, async (s) => {
     const bench = await s.use(startBench());
     const omp = await s.omp();
@@ -114,15 +114,23 @@ for (const way of ["omp login", "/cpa key"] as const) {
 
     await expectStopped(omp, bench, "Run /login or /cpa key to confirm the connection.");
     expect(await files(omp)).toEqual(state);
-    if (way === "/cpa key") {
+    if (way !== "omp login") {
       await using tui = await omp.tui({ args: MODEL });
-      await tui.submit("/cpa key");
-      await tui.waitFor(`API key for ${team}`);
-      await tui.typeSecret(bench.keys.secondary);
-      tui.press("enter");
+      if (way === "/login") {
+        await login(tui, "", bench.keys.secondary);
+        await tui.waitFor("Credentials saved to");
+      } else {
+        await tui.submit("/cpa key");
+        await tui.waitFor(`API key for ${team}`);
+        await tui.typeSecret(bench.keys.secondary);
+        tui.press("enter");
+      }
       await tui.waitFor(`Connected to ${team}. 2 models are available.`);
       await tui.submit("Hello");
       await tui.waitFor("OK");
+      expect(bench.proxy.requests.filter(({ method }) => method === "POST")).toMatchObject([
+        { port: "team", keys: { authorization: "secondary" } },
+      ]);
       expect(activeLogins(omp)).toMatchObject([{ key: bench.keys.secondary }]);
     } else {
       await expectNothingAsked(omp, bench, "Run /login or /cpa key to confirm the connection.");

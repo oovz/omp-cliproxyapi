@@ -1,7 +1,9 @@
 import { expect } from "bun:test";
+import { stat } from "node:fs/promises";
+import { join } from "node:path";
 import { startBench } from "../bench/index.ts";
 import { scenario } from "../runner/scenario.ts";
-import { CONFIG, SNAPSHOT, signIn } from "./support.ts";
+import { activeLogins, CONFIG, SNAPSHOT, signIn } from "./support.ts";
 
 const COMMANDS = [
   ...[
@@ -28,22 +30,33 @@ for (const connected of [false, true]) {
       await signIn(omp, bench);
       expect(bench.proxy.requests).toHaveLength(1);
     }
-    const files = async () => [await omp.readAgentFile(CONFIG), await omp.readAgentFile(SNAPSHOT)];
-    const before = await files();
-    expect(before.every((content) => content !== undefined)).toBe(connected);
+    await using headless = await omp.rpc({ args, ui: false });
+    const state = async () => {
+      const files = await Promise.all(
+        [CONFIG, SNAPSHOT].map(async (name) => {
+          const content = await omp.readAgentFile(name);
+          if (content === undefined) return;
+          return { content, modified: (await stat(join(omp.agentDir, name))).mtimeMs };
+        }),
+      );
+      return { files, logins: activeLogins(omp) };
+    };
+    const before = await state();
+    expect(before.files.every((file) => file !== undefined)).toBe(connected);
+    expect(before.logins).toMatchObject(connected ? [{ key: bench.keys.primary }] : []);
     bench.reset();
 
     for (const command of COMMANDS) {
       const { stderr } = await omp.print(command, { args });
       expect([command, stderr]).toEqual([command, expect.stringContaining(EXPLANATION)]);
+      expect(await state()).toEqual(before);
     }
-    await using headless = await omp.rpc({ args, ui: false });
     for (const command of COMMANDS) {
       const { frames } = await headless.prompt(command);
       const errors = frames.filter(({ type }) => type === "extension_error").map(({ error }) => error);
       expect([command, errors]).toEqual([command, [expect.stringContaining(EXPLANATION)]]);
+      expect(await state()).toEqual(before);
     }
-    expect(await files()).toEqual(before);
     expect(bench.proxy.requests).toEqual([]);
 
     // Control: with an interface the same command answers.

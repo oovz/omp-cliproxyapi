@@ -1,9 +1,10 @@
 import { expect } from "bun:test";
+import { join } from "node:path";
 import { type Bench, startBench } from "../bench/index.ts";
 import { ENHANCED_CATALOG } from "../bench/proxy.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
 import { PROTOCOL_CASES, type ProtocolCase, pathOf } from "./protocol-cases.ts";
-import { CONFIG, signIn } from "./support.ts";
+import { CONFIG, inference, signIn, toolsRun } from "./support.ts";
 
 /** OMP starts work of its own after a reply. Whatever it sends would arrive within this time. */
 const SETTLE_MS = 1_500;
@@ -17,13 +18,20 @@ async function start(s: Scenario, { channel, model, owners }: ProtocolCase, sett
 
 const posts = (bench: Bench) => bench.proxy.requests.filter(({ method }) => method === "POST");
 
+const CUT_ERRORS: Record<string, string> = {
+  responses: "stream disconnected before completion: stream closed before response.completed",
+  chat: "500 unexpected EOF",
+  messages: "error frame received before message_stop (type=api_error): unexpected EOF",
+  gemini: "Google API stream error: unexpected EOF (INTERNAL)",
+};
+
 for (const protocol of PROTOCOL_CASES) {
   const { name, channel, model } = protocol;
   const path = pathOf(protocol, model);
   const upstream = (bench: Bench) => bench.upstreams[channel.kind];
 
   // A tool call is on its way in every reply that breaks off, so OMP has something it must not run.
-  const call = { tools: [{ name: "bash", arguments: { command: "echo run" } }] };
+  const call = { tools: [{ name: "bash", arguments: { command: "echo run >> receipt.txt" } }] };
   for (const [fault, cut] of [
     ["the connection drops before the reply", "before-headers"],
     ["the connection drops after the response headers", "after-headers"],
@@ -46,12 +54,16 @@ for (const protocol of PROTOCOL_CASES) {
       expect(posts(bench)).toMatchObject([{ path, client: { outcome: "cut" } }]);
       expect(frames.filter(({ type }) => type.startsWith("tool_execution"))).toEqual([]);
 
+      const receipt = Bun.file(join(omp.projectDir, "receipt.txt"));
+      expect(await receipt.exists()).toBe(false);
+
       // Control: the same call does run when it arrives.
       injected[Symbol.dispose]();
       upstream(bench).enqueue(call);
       const complete = await rpc.prompt("Hello");
       expect(complete).toMatchObject({ status: "completed", text: "OK" });
-      expect(complete.frames.filter(({ type }) => type === "tool_execution_start")).toHaveLength(1);
+      expect(toolsRun(complete.frames)).toEqual(["bash"]);
+      expect(await receipt.text()).toBe("run\n");
     });
   }
 
@@ -64,7 +76,7 @@ for (const protocol of PROTOCOL_CASES) {
     const { status, error, frames } = await rpc.prompt("Hello");
     expect(upstream(bench).requests).toMatchObject([{ faults: ["cut:text"] }]);
     expect(status).toBe("error");
-    expect(error).toBeTruthy();
+    expect(error).toContain(CUT_ERRORS[name] as string);
     await Bun.sleep(SETTLE_MS);
     expect(posts(bench)).toHaveLength(1);
     expect(frames.filter(({ type }) => type.startsWith("tool_execution"))).toEqual([]);
@@ -76,7 +88,9 @@ for (const protocol of PROTOCOL_CASES) {
     bench.reset();
     await using rpc = await omp.rpc({ args });
     upstream(bench).respond(() => ({ text: "" }));
-    const { frames } = await rpc.prompt("Hello");
+    const { frames, status, error, text } = await rpc.prompt("Hello");
+    expect({ status, error, text }).toEqual({ status: "completed", error: undefined, text: "" });
+    expect(frames.filter(({ type }) => type.startsWith("tool_execution"))).toEqual([]);
     await Bun.sleep(SETTLE_MS);
     // OMP starts a message for every reply it asks for, so there is one request for each.
     const dispatched = frames.filter(
@@ -102,15 +116,24 @@ for (const protocol of PROTOCOL_CASES) {
       });
       await signIn(omp, bench);
       expect(rewritten.fired).toBe(1);
-      bench.proxy.requests.length = 0;
+      const catalogs = protocol.owners.length
+        ? ["/v1/models", "/v1/models?client_version=pi"]
+        : ["/v1/models?client_version=pi"];
+      const expected = catalogs.map((path) => ({
+        method: "GET",
+        path,
+        upgrade: false,
+        keys: { authorization: "primary" },
+      }));
 
       const tui = await omp.tui({ args });
       await Bun.sleep(SETTLE_MS);
-      expect(bench.proxy.requests).toEqual([]);
+      expect(bench.proxy.requests.toSorted((a, b) => a.path.localeCompare(b.path))).toMatchObject(expected);
       await tui.submit("Hello");
       await tui.waitFor("OK");
       await Bun.sleep(SETTLE_MS);
-      expect(bench.proxy.requests).toMatchObject([
+      expect(bench.proxy.requests).toHaveLength(catalogs.length + 1);
+      expect(inference(bench)).toMatchObject([
         { method: "POST", path, body: { effort: offered.length > 0 ? expect.any(String) : null } },
       ]);
     });
