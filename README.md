@@ -2,7 +2,103 @@
 
 [简体中文](README.zh-CN.md)
 
-An extension for [OMP](https://github.com/can1357/oh-my-pi) that adds the models of your [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) service. You sign in with the address of the service and an API key, then choose a model as usual.
+[OMP](https://github.com/can1357/oh-my-pi) can list and use the models and aliases from your [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) service on Windows, macOS and Linux. Sign in once per profile instead of configuring each model separately.
+
+## Install and sign in
+
+1. **Remove the community plugin first** if you have it: `omp plugin uninstall omp-cliproxyapi-provider`. Both plugins register `cliproxyapi`. This extension neither detects the other plugin nor takes over its login.
+2. **Check your model file before starting OMP.** In the profile's agent directory (usually `~/.omp/agent`), OMP reads the first existing file in this order: `models.yml`, `models.yaml`, `models.json`. Rename or remove any hand-written `providers.cliproxyapi` entry, or keep only `modelOverrides` under it. **OMP itself can send a saved key to the old address**, even when the extension refuses to load the provider. If the file is unreadable or there's a conflict, `/cpa` explains what to fix. Restart OMP after editing.
+3. Install the npm release with `omp plugin install omp-cliproxyapi`. If you have the archive instead, use `omp plugin install omp-cliproxyapi@file:/path/to/omp-cliproxyapi-0.1.0.tgz` with its absolute path and forward slashes, including on Windows.
+4. Start `omp`, run `/login` and choose **CLIProxyAPI**. Confirm the service root (press Enter for `http://127.0.0.1:8317` on first use). **With `http://`, the key and conversation travel in plain text.** Use `https://` over a network. Enter an ordinary CLIProxyAPI key, not a management key, at the masked prompt.
+5. **Run `/model` before sending a message.** OMP may automatically select an expensive model after login. Choose the exact `cliproxyapi/` model you want. The default zero prices and `free` label mean **price unknown**, not free.
+6. Run `/cpa` to check the address, model and protocol. You can now send a message. Before using sensitive data, check the settings for [fallback models](#fallback-models), [web search](#web-search) and [remote compaction](#remote-compaction).
+
+> [!WARNING]
+> If an old plugin's Codex model is still selected and OMP opens a WebSocket in advance, a proxy that decrypts TLS and whose certificate OMP trusts can see a saved key, even before you type. Avoid that proxy during migration and start a fresh session rather than resuming the old model.
+
+### Versions and scope
+
+| Program | Minimum | Tested |
+| --- | --- | --- |
+| OMP | 19.8.14 | 19.8.14 |
+| CLIProxyAPI | 7.1.3 | 8.1.38; also 7.1.3 for login, discovery and conversation over all four protocols |
+
+Newer OMP versions can work if the required interfaces are present. `/cpa status` marks them as untested. On an older or incompatible OMP, `/cpa` explains why the provider is unavailable. Prompts and errors are in English.
+
+Version 0.1.0 connects to one service per profile. It does not manage CLIProxyAPI, generate images, provide a dedicated classifier or use the Codex-specific `openai-codex-responses` protocol or `persistent` thinking. A working client protocol does not prove that any particular upstream model supports a feature.
+
+## Check or change the connection
+
+| In OMP | What happens |
+| --- | --- |
+| `/cpa` | Show status and the command list. |
+| `/cpa status` | Show the real address, login, catalog age, last refresh failure, routing and the current model's protocol, transport, limits and optimizations. |
+| `/cpa url` | Show just the address and connection state. |
+| `/cpa url <address>` | Change the address. Choose **Enter a new key** or, after checking the destination, **Keep the current key** if offered. |
+| `/cpa key` | Enter a new key for the current address. Never put the key on the command line. |
+| `/logout` | Select CLIProxyAPI to remove the login. New requests stop. The address and routing preference remain. |
+
+The display commands make no requests and never show the key. `/session` shows the placeholder `https://cliproxyapi.invalid/v1` so that OMP doesn't keep a real address in model entries. Use `/cpa` for the actual address.
+
+- **Address:** Include the port and any path prefix, but no credentials, query or fragment. For a new address ending in `/v1`, the extension first tries the root without that suffix, then the full address if needed. A rejected key stops the check. Redirects are not followed. Use the final address and OMP's proxy and certificate settings. For a private CA, set `NODE_EXTRA_CA_CERTS` to its certificate file and restart OMP.
+- **Key:** Supply it only through the login or connection prompts. `/login` hides input; the terminal command `omp login` **echoes it**. `/cpa` needs a UI, not print mode or headless RPC. In editors using ACP a request for masked input counts as cancelled. Use the OMP terminal interface to change the address or key.
+- **Storage:** OMP saves the login locally and reuses it after a restart. A successful login replaces older logins for this provider. OMP's remote credential broker (auth broker), keys from environment variables and `--api-key` are unsupported. Restart without `--api-key` before changing the connection. If an environment variable has the same **name** as your key, OMP would substitute its value, so the extension blocks the login. Rename the variable and restart, or use a different key.
+
+The extension checks the new address and key against the model list before saving them. A failed or cancelled check leaves the old connection usable. If the connection was saved but the list wasn't updated, run `/cpa refresh`.
+
+A request already underway, including a WebSocket that's opening, can finish on the old connection. The next request uses the new one, including in subagents and other windows of this profile. It won't reuse the old socket. Other windows may still show old models: run `/cpa refresh` there. If the new service lacks your model, nothing goes to that model until you choose another with `/model`.
+
+### Profile settings
+
+The extension saves two settings in `omp-cliproxyapi.json` in the agent directory:
+
+| Setting | Default | Change with |
+| --- | --- | --- |
+| `baseUrl` | `http://127.0.0.1:8317` | `/cpa url <address>` |
+| `routeByModelFamily` | `false` | `/cpa routing on` or `/cpa routing off` |
+
+The file also holds `binding`, a salted fingerprint of the address and key, not the key. `omp-cliproxyapi-catalog.json` holds the latest model list for that connection. The extension checks the connection before sending authenticated requests, including tool results and searches through CLIProxyAPI. Editing `baseUrl` by hand breaks the match and stops requests. Confirm the connection with `/login` or `/cpa key`. Repair damaged settings before signing in again.
+
+## Refresh models and choose a protocol
+
+Run `/cpa refresh` after adding a model or alias. It refreshes only CLIProxyAPI. OMP also refreshes automatically, for example when you open the picker or first start OMP after its two-hour cache expires.
+
+The extension lists visible models from `/v1/models?client_version=pi`. If the server returns only `data` instead of `models`, update CLIProxyAPI or check that your proxy keeps the query string. A listing doesn't guarantee chat support.
+
+**By default every model uses standard OpenAI Responses**, regardless of its name. `/cpa routing on` also reads `/v1/models` and matches each full ID to its `owned_by` value, case sensitively. Only an unambiguous match changes the protocol. These paths follow the service root, including any prefix:
+
+| Owner with routing on | Client protocol | Request path |
+| --- | --- | --- |
+| `anthropic` | Anthropic Messages | `/v1/messages` (may include `?beta=true`) |
+| `google`, `antigravity` | Gemini GenerateContent | `/v1beta/models/{id}:streamGenerateContent?alt=sse` |
+| `moonshot` | OpenAI Chat Completions | `/v1/chat/completions` |
+| Anything else, including `openai`, `xai`, missing or conflicting owners | OpenAI Responses | `/v1/responses` |
+
+`/cpa routing` shows the setting and model counts by protocol. `/cpa routing off` restores Responses for all models. The setting survives restarts. Without a connection it applies at the next login. Routing chooses the protocol between OMP and CLIProxyAPI, not the upstream service. The extension never tries a different protocol after a refusal.
+
+- **Failed refresh or switch:** If a required list can't be fetched, the previous list, setting and protocols stay in use. Without a usable list, requests stop. If CLIProxyAPI rejects the key during refresh, the old list is discarded and routing stays set. Replace the key with `/cpa key`. If the owner list alone keeps failing, run `/cpa routing off` before reconnecting. If the current service is down too, run `/logout` first.
+- **Removed or changed model:** A successful empty list disables the old selection too. Use `/model` to reselect. Other open windows refuse models whose protocol changed until `/cpa refresh`. WebSocket and native tool changes apply to the next request. OMP applies changes to the protocol, limits, inputs, thinking levels and level updates with a notice after the current reply. Waiting for background work doesn't delay this.
+- **Protocol changed mid-reply:** The next request in that reply stops, even if it carries a tool result. Send another message to continue. OMP converts the history and tool calls without rerunning them. Visible reasoning becomes ordinary text; hidden reasoning is omitted. Running subagents also stop on a protocol mismatch; new ones use the new protocol.
+- **Alias or address refused:** Gemini puts the ID in the URL. Slashes are fine, but not `?`, `#`, `%`, a backslash or a path segment equal to `.` or `..`. Change the alias or run `/cpa routing off`. Chat Completions doesn't work if the address contains `.openai.azure.com`, even in the path, because OMP rewrites the URL.
+
+## WebSockets
+
+Streaming uses server-sent events (SSE) by default. In `/settings` → **Providers**, turn **OpenAI Responses WebSockets** (`providers.openaiResponsesWebsockets`) on or off. The change applies from the next message and affects other Responses providers too.
+
+Only standard Responses can use a WebSocket. CLIProxyAPI must announce `prefer_websockets: true` for the model, OMP must request a WebSocket for this call, and the call must have session state. `/cpa status` explains eligibility for the main session, not whether OMP has already switched to SSE.
+
+To disable WebSockets only for CLIProxyAPI, find the model ID or add `"*"` for all models under `providers.cliproxyapi.modelOverrides`. Set `preferWebsockets: false` there and restart OMP. An exact ID takes priority. Setting it to `true` cannot turn on a disabled OMP setting.
+
+| What happened | What to do |
+| --- | --- |
+| Connection failed before sending, or handshake returned 404, 405, 426 or 501 | OMP can use SSE at the same address if the connection still matches and you haven't cancelled. |
+| Handshake returned 401, 403, a redirect or another error such as 503 | OMP stops the attempt without switching to SSE. Check the key for 401, permissions and proxies for 403, and the final address for redirects. If a proxy keeps returning `websocket upgrade rejected`, turn WebSockets off. |
+| Socket closed after sending | The extension doesn't replay the message. OMP continues over SSE for that model in this session. With retries enabled, OMP can ask once more, which may cost you twice. |
+
+> [!IMPORTANT]
+> After the handshake, CLIProxyAPI 8.1.38 can close the socket without giving a reason when an upstream returns 401 or 403. With OMP retries off, you may see only `stream closed before a terminal response event was received`. To see the reason, disable WebSockets for your next attempt or enable OMP retries to let it ask again over SSE.
+
+With nine or more simultaneous subagents, OMP may move some to worker threads. Those always use SSE and send the thinking level for the whole request, so changing it can lose prompt cache reuse. No setup is needed.
 
 ## Limits and prices
 
@@ -66,7 +162,7 @@ OMP can continue with another model when a request fails. It does this only if y
 > [!WARNING]
 > The service that provides the fallback model receives the conversation. This can include your prompts, earlier replies and tool results, such as file contents and command output.
 
-OMP also switches when CLIProxyAPI rejects your API key or when an upstream service refuses a request. It does not switch when you cancel.
+With fallback enabled, OMP can switch even when CLIProxyAPI rejects your key or an upstream refuses access. Another provider uses its own credentials, not your CLIProxyAPI key. Cancelling does not trigger a switch.
 
 To keep using CLIProxyAPI after a switch, list only models that start with `cliproxyapi/`. This example goes into `config.yml` in the agent directory of OMP, usually `~/.omp/agent`:
 
@@ -78,3 +174,20 @@ retry:
 ```
 
 CLIProxyAPI may use a different upstream service for the second model. To turn off all fallback models, set `retry.modelFallback` to `false`.
+
+## Web search
+
+**By default, OMP tries third-party search services that need no key first.** They can receive the query before CLIProxyAPI does. Set `providers.webKeyless: false` in OMP to skip those services. This still allows CLIProxyAPI and other services you've configured. After a failure OMP reports the error and can try other search services, including those in `retry.fallbackChains.web`.
+
+Search through CLIProxyAPI requires upstream support and a name OMP recognizes: GPT-5 or later over Responses, Claude 4 or later over Messages, or Gemini 2 or later over Gemini. For Claude and Gemini, use `/cpa routing on`. Chat Completions and the separate `omp q` command can't search through this extension.
+
+OMP may choose a cheaper listed model such as `gpt-6-luna`, `claude-haiku-4-5` or `gemini-2.5-flash`. Gemini search can make up to four attempts on 429 or 503. Each can be billed. It can also contact Google without your key to resolve source links.
+
+## Remote compaction
+
+Ordinary conversation summaries through CLIProxyAPI use the same connection checks as chat. Two optional OMP settings bypass the extension. Both are off by default. Use only endpoints you trust:
+
+| OMP setting | What the endpoint receives |
+| --- | --- |
+| `compaction.remoteEndpoint` | Conversation content to summarize. OMP also sends the current key **only if the path ends in `/chat/completions`**. |
+| A model's `modelOverrides` with `remoteCompaction` enabled and an endpoint specified | Conversation content **and the current key**, regardless of the endpoint path. |
