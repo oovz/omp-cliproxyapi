@@ -3,6 +3,7 @@ import type { ExtensionAPI, ExtensionCommandContext } from "@oh-my-pi/pi-coding-
 /** One `/cpa <name>`. Each has its own file and an entry in the list in `index.ts`. */
 export interface Subcommand {
   name: string;
+  takesArgument?: boolean;
   /** The complete command with its arguments, as shown to the user. */
   usage: string;
   summary: string;

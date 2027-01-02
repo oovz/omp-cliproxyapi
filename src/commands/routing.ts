@@ -17,6 +17,7 @@ const MODES: ReadonlyMap<string | undefined, RoutingMode> = new Map([
 
 export const routing: Subcommand = {
   name: "routing",
+  takesArgument: true,
   ...commandText.routing,
   async run(args, ctx) {
     const mode = MODES.get(args[0]);

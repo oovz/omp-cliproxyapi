@@ -62,6 +62,7 @@ for (const [name, file, content] of [
     const told = tui.history().replace(/\s+/g, " ");
     expect(told.replaceAll(" ", "")).toContain(file);
     expect(told).toContain("OMP itself can send a saved CLIProxyAPI key");
+    expect(told).toContain('Rename "cliproxyapi"');
     expect(told).toContain("restart OMP");
 
     const login = await omp.run(["login", "cliproxyapi"]);

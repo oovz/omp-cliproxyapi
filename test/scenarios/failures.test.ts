@@ -264,12 +264,12 @@ for (const [name, fallback, second] of [
       // An ordinary error comes first and shows that the chain works at all.
       ["an ordinary error", refuse(503)],
       ["a rate limit", refuse(429)],
-      ["a key that CLIProxyAPI rejects", () => rejectKey(bench, { times: 1 })],
+      ["a key that CLIProxyAPI rejects", () => rejectKey(bench, { times: 1 }), KEY_NOTICE],
       ["an upstream 401", refuse(401)],
       ["an upstream 403", refuse(403)],
     ] as const;
 
-    for (const [fault, inject] of faults) {
+    for (const [fault, inject, notice] of faults) {
       const seen: unknown[] = [];
       for (const { provider, key } of PROVIDERS) {
         bench.reset();
@@ -281,7 +281,7 @@ for (const [name, fallback, second] of [
         expect([fault, provider, injected.fired, asked(bench)]).toEqual([fault, provider, 1, expected]);
         expect(turn).toMatchObject({ status: "completed", text: "OK" });
         // The user learns why the first model did not answer, although the conversation goes on.
-        const told = provider === "cliproxyapi" && inject === faults[2][1] ? [KEY_NOTICE] : [];
+        const told = provider === "cliproxyapi" && notice ? [notice] : [];
         expect(notices(turn.frames)).toEqual(told);
         seen.push({
           reasons: events(turn, "retry_fallback_applied").map(({ reason }) => reason),
@@ -319,7 +319,7 @@ scenario("B6", "every model of the chain has the rejected key", async (s) => {
   await using rpc = await talk(omp, "cliproxyapi");
   const turn = await rpc.prompt("Hello");
   expect(turn).toMatchObject({ status: "error", error: expect.stringContaining("Invalid API key") });
-  expect(notices(turn.frames)).toContain(KEY_NOTICE);
+  expect(notices(turn.frames)).toEqual([KEY_NOTICE]);
   await Bun.sleep(SETTLE_MS);
   expect(rejected.fired).toBe(2);
   expect(asked(bench)).toEqual([`primary ${CODER}`, `primary ${WRITER}`]);

@@ -4,6 +4,8 @@ import type { Model } from "@oh-my-pi/pi-ai/types";
 import { realModelId, withoutOffValue } from "./merged-models.ts";
 import { OFF_AS_NONE, type Protocol } from "./protocol.ts";
 
+// Standard Responses stops after a refused WebSocket upgrade (403). The Codex adapter would send
+// the message over SSE anyway. Using the standard adapter also means no `persistent` reasoning.
 export const responses: Protocol = {
   api: "openai-responses",
   // The default, so it needs no exception.

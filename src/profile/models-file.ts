@@ -63,14 +63,14 @@ function readEntry(): { path: string; entry: Fields } | undefined {
       // The message of the parser is left out, because it can quote the file and so show a key.
       throw new Refusal(profileText.unreadableModels(path, json ? profileText.notJson : profileText.notYaml));
     }
-    const section = (value: unknown, name: string): Fields => {
+    const section = (value: unknown, name?: string): Fields => {
       // An empty section is written as nothing at all in YAML.
       if (value === undefined || value === null) return {};
       if (typeof value === "object" && !Array.isArray(value)) return value as Fields;
-      throw new Refusal(profileText.unreadableModels(path, `${name} is not a set of fields`));
+      throw new Refusal(profileText.unreadableModels(path, profileText.notFields(name)));
     };
-    const { providers } = section(file, "the file");
-    const entry = section(section(providers, '"providers"')[PROVIDER_ID], `"providers.${PROVIDER_ID}"`);
+    const { providers } = section(file);
+    const entry = section(section(providers, "providers")[PROVIDER_ID], `providers.${PROVIDER_ID}`);
     return { path, entry };
   }
   return undefined;

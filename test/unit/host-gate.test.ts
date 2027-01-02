@@ -111,6 +111,17 @@ test("an OMP without a required extension method is reported as unsupported and 
   expect(onCommand[0]).toContain("registerProvider");
 });
 
+test.each(["registerCommand", "on"] as const)(
+  "without %s the remaining interface explains the failure",
+  async (missing) => {
+    const host = new Host([missing]);
+    await activate(host.api, "20.0.0", loadExtension);
+    const { onStart, onCommand } = await host.messages();
+    expect(host.providers).toEqual([]);
+    expect(missing === "on" ? onCommand : onStart).toEqual([expect.stringContaining(missing)]);
+  },
+);
+
 test("without an interface, the unsupported notice becomes an error that OMP can report", async () => {
   const host = new Host();
   await activate(host.api, "19.8.13", loadExtension);

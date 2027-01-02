@@ -8,8 +8,7 @@ import { trackSession } from "../../src/sessions.ts";
 /** Start every test of a file with an empty OMP profile. */
 export function useEmptyProfile() {
   const directory = getAgentDir();
-  if (!directory.includes("omp-cpa-unit-"))
-    throw new Error(`Refusing to test in the real profile ${directory}`);
+  if (directory !== process.env.OMP_CPA_UNIT_AGENT_DIR) throw new Error("Missing isolated unit profile");
   const clear = () => {
     for (const name of readdirSync(directory))
       rmSync(join(directory, name), { recursive: true, force: true });

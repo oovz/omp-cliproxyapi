@@ -321,7 +321,7 @@ scenario("P3", "a model with another protocol in modelOverrides is refused", asy
   );
   expect(turn).toMatchObject({ status: "error", error: reason });
   // For the other protocol OMP first tries out what the model can do. Every attempt is refused as well.
-  expect([...new Set(notices(turn.frames))]).toEqual([reason]);
+  expect(notices(turn.frames)).toEqual([reason]);
   expect(bench.proxy.requests).toEqual([]);
   const refreshed = notices((await rpc.prompt("/cpa refresh")).frames).join();
   expect(refreshed).toContain("1 model is available");

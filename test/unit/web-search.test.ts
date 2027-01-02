@@ -136,7 +136,6 @@ each("%s: if OMP no longer has this search, only the search is affected", async 
   await using cpa = serveSearch(() => new Response(kind.reply()));
   connect(cpa.url, kind);
   for (const webSearch of ["moved", undefined]) {
-    session.notices.length = 0;
     const model = { ...searchModel(kind), webSearch } as never;
     await expect(search(model)).rejects.toThrow("cannot use the web search of this version of OMP");
     expect(session.notices).toHaveLength(1);

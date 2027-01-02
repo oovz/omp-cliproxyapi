@@ -229,14 +229,14 @@ async function startWithOther(s: Scenario, settings: Record<string, unknown> = {
       ran: await notes(omp, name),
     }));
     // One notice is enough for the user, however many subagents there are.
-    return { members: await Promise.all(members), told: new Set(notices(turn.frames)) };
+    return { members: await Promise.all(members), told: notices(turn.frames) };
   }
 
   const { members: working, told } = await run(teams[0], works);
   for (const member of working) {
     expect(member).toMatchObject({ told: expect.stringContaining("Done"), received: 2, ran: "ran\n" });
   }
-  expect(told).toEqual(new Set());
+  expect(told).toEqual([]);
   return { bench, omp, team: teams[1], run };
 }
 
@@ -285,7 +285,7 @@ scenario("S2", "an upstream refuses subagents after their tools ran", async (s) 
     ...members.map(() => "request 200"),
     ...members.map(() => "request 403"),
   ]);
-  expect(told).toEqual(new Set());
+  expect(told).toEqual([]);
 });
 
 interface Cancellation {

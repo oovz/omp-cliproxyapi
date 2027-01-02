@@ -11,6 +11,7 @@ import type { Subcommand } from "./subcommand.ts";
 
 export const url: Subcommand = {
   name: "url",
+  takesArgument: true,
   ...commandText.url,
   async run([input, ...more], ctx) {
     if (more.length > 0) throw new Refusal(commandText.usage(commandText.url.usage));

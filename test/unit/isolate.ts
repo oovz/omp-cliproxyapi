@@ -16,6 +16,7 @@ Object.assign(process.env, {
   HOME: join(root, "home"),
   USERPROFILE: join(root, "home"),
   PI_CODING_AGENT_DIR: agentDir,
+  OMP_CPA_UNIT_AGENT_DIR: agentDir,
   NO_PROXY: "127.0.0.1",
   OMP_AUTH_ENCRYPT: "false",
   BUN_ENV: "test",

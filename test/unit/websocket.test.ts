@@ -194,7 +194,6 @@ test("a change of the connection right before the handshake stops it", async () 
 
   // To another service, and to a parent of the old address with the same key.
   for (const root of [current.url, old.url]) {
-    session.notices.length = 0;
     connect(`${old.url}/team`);
     const answer = await send({
       ...conversation(),

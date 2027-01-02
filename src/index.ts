@@ -33,7 +33,7 @@ export async function activate(
   try {
     implementation = await load();
     const missing = implementation.requiredMethods.filter((name) => typeof pi[name] !== "function");
-    if (missing.length > 0) throw new Error(`missing extension methods: ${missing.join(", ")}`);
+    if (missing.length > 0) throw new Error(hostText.missingMethods(missing));
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     registerUnavailable(pi, hostText.unsupported(ompVersion, reason));
