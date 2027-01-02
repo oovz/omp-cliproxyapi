@@ -106,9 +106,9 @@ scenario("A1", "a connection that is no longer confirmed stops the search", asyn
   const { bench, omp } = await start(s);
   await signIn(omp, bench);
   const confirmed = (await omp.readAgentFile(CONFIG)) ?? "";
-  await using rpc = await talk(omp, `cliproxyapi/${MODELS[0]}`);
   for (const search of SEARCHES) {
-    await rpc.request({ type: "set_model", provider: "cliproxyapi", modelId: modelOf(search) });
+    // Each protocol must produce its own warning, not share the previous session's burst of notices.
+    await using rpc = await talk(omp, `cliproxyapi/${modelOf(search)}`);
     for (const changes of [true, false]) {
       bench.reset();
       searchOnce(bench);

@@ -63,8 +63,9 @@ scenario("R2/gemini", "a tool is declared, called once and answered", async (s) 
 scenario("R2/gemini", "a model ID that would change the address is refused", async (s) => {
   const ids = ["acme/what?", "acme/50%", "acme/../gem"];
   const { bench, omp } = await start(s, [{ alias: MODEL }, ...ids.map((alias) => ({ alias }))]);
-  await using rpc = await omp.rpc({ args: select(MODEL) });
   for (const modelId of ids) {
+    // Each unsafe ID has to produce the warning independently, even when the text is identical.
+    await using rpc = await omp.rpc({ args: select(MODEL) });
     await rpc.request({ type: "set_model", provider: "cliproxyapi", modelId });
     const turn = await rpc.prompt("Hello");
     expect([modelId, turn]).toMatchObject([
@@ -73,10 +74,14 @@ scenario("R2/gemini", "a model ID that would change the address is refused", asy
     ]);
     expect(notices(turn.frames)).toEqual([String(turn.error)]);
     expect(turn.frames.filter(({ type }) => type.startsWith("auto_retry"))).toEqual([]);
+    expect(bench.proxy.requests).toEqual([]);
+    await rpc.request({ type: "set_model", provider: "cliproxyapi", modelId: MODEL });
+    expect(await rpc.prompt("Hello")).toMatchObject({ status: "completed", text: "OK" });
+    expect(bench.proxy.requests).toMatchObject([
+      { path: pathOf(MODEL), keys: { "x-goog-api-key": "primary" } },
+    ]);
+    bench.reset();
   }
-  expect(bench.proxy.requests).toEqual([]);
-  await rpc.request({ type: "set_model", provider: "cliproxyapi", modelId: MODEL });
-  expect(await rpc.prompt("Hello")).toMatchObject({ status: "completed", text: "OK" });
 });
 
 const google = (code: number, message: string, status: string) => ({ error: { code, message, status } });
