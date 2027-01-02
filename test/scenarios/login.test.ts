@@ -6,19 +6,7 @@ import { ENHANCED_CATALOG } from "../bench/proxy.ts";
 import { copyExtension, temporaryDirectory } from "../drivers/fixtures.ts";
 import type { OmpProfile, TuiSession } from "../drivers/index.ts";
 import { scenario } from "../runner/scenario.ts";
-import { CONFIG, ompLogin, SNAPSHOT, wrapped } from "./support.ts";
-
-/** What OMP adds to a prompt for the user's answer. It is only there while the question is open. */
-const KEY_QUESTION = /API key for[\s\S]*to submit/;
-
-/** Answer the questions of `/login`. Without an address, only Enter is pressed. */
-async function answerLogin(tui: TuiSession, key: string, address = "") {
-  await tui.submit("/login cliproxyapi");
-  await tui.answer("CLIProxyAPI address", address);
-  await tui.waitFor(KEY_QUESTION);
-  await tui.typeSecret(key);
-  tui.press("enter");
-}
+import { answerLogin, CONFIG, KEY_FIELD, ompLogin, SNAPSHOT, wrapped } from "./support.ts";
 
 async function expectSignedIn(omp: OmpProfile, tui: TuiSession, bench: Bench, root: string) {
   await tui.waitFor(`Connected to ${root}. 2 models are available.`);
@@ -84,7 +72,7 @@ scenario("C1", "a pasted address with /v1", async (s) => {
   tui.paste(`${root}/v1`);
   await tui.waitFor(`${root}/v1`);
   tui.press("enter");
-  await tui.waitFor(KEY_QUESTION);
+  await tui.waitFor(KEY_FIELD);
   await tui.typeSecret(bench.keys.primary, { paste: true });
   tui.press("enter");
   expect(await expectSignedIn(omp, tui, bench, root)).toEqual({
@@ -221,7 +209,7 @@ scenario("C2", "refused sign-ins say why and save nothing", async (s) => {
   ] as const) {
     await tui.submit("/login cliproxyapi");
     await tui.answer("CLIProxyAPI address", root);
-    await tui.waitFor(KEY_QUESTION);
+    await tui.waitFor(KEY_FIELD);
     tui.type(typed);
     tui.press("enter");
     await tui.waitFor(reason);
@@ -272,7 +260,7 @@ scenario("C2", "cancelling at any point keeps what was saved before", async (s) 
 
   await tui.submit("/login cliproxyapi");
   await tui.answer("CLIProxyAPI address", bench.proxy.url("team"));
-  await tui.waitFor(KEY_QUESTION);
+  await tui.waitFor(KEY_FIELD);
   await tui.typeSecret(secondary);
   tui.press("escape");
   await tui.waitUntilGone("API key for");

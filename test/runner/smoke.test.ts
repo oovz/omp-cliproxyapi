@@ -17,10 +17,11 @@ test("a scenario uses the bench and OMP together, with the checkout and with a p
   const linked = await runScenarios(common);
   expect(linked).toMatchObject({ ok: true, extension: { kind: "checkout" }, scenarios: { SMOKE: "passed" } });
 
-  const packed = await runScenarios({ ...common, package: file });
+  const sha512 = new Bun.CryptoHasher("sha512").update(await Bun.file(file).bytes()).digest("hex");
+  const packed = await runScenarios({ ...common, package: file, sha512 });
   expect(packed).toMatchObject({
     ok: true,
-    extension: { kind: "package", sha512: expect.stringMatching(/^[0-9a-f]{128}$/) },
+    extension: { kind: "package", sha512 },
     scenarios: { SMOKE: "passed" },
   });
 }, 180_000);

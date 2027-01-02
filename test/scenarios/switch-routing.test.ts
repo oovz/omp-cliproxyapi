@@ -7,7 +7,7 @@ import { ENHANCED_CATALOG, type Injection, OWNERSHIP_CATALOG } from "../bench/pr
 import { candidate, installArguments } from "../drivers/candidate.ts";
 import type { OmpProfile, RpcSession } from "../drivers/index.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
-import { CONFIG, command, notices, ompLogin, SNAPSHOT, signIn, wrapped } from "./support.ts";
+import { answerLogin, CONFIG, command, notices, ompLogin, SNAPSHOT, signIn, wrapped } from "./support.ts";
 
 /** Belongs to moonshot, so it uses Chat Completions while routing by owner is on. */
 const MODEL = "acme/writer";
@@ -439,11 +439,7 @@ scenario("R7", "with routing on, a new service without a list of owners is not t
   const before = await files(omp);
   const failing = bench.proxy.inject({ port: "team", path: OWNERSHIP_CATALOG, respond: { status: 503 } });
   bench.proxy.requests.length = 0;
-  await tui.submit("/login cliproxyapi");
-  await tui.answer("CLIProxyAPI address", bench.proxy.url("team"));
-  await tui.waitFor(/API key for[\s\S]*to submit/);
-  await tui.typeSecret(bench.keys.secondary);
-  tui.press("enter");
+  await answerLogin(tui, bench.keys.secondary, bench.proxy.url("team"));
   await tui.waitFor(wrapped("Routing by model owner is on, but the list of owners is not available."));
   await tui.waitFor(wrapped("run /cpa routing off, then try again."));
   expect(failing.fired).toBe(1);

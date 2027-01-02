@@ -144,8 +144,9 @@ export class TerminalSession implements AsyncDisposable {
 
   /**
    * Type or paste into a field that must hide its input. Fails unless one mask character appears for
-   * each character and no part of the value longer than three characters is ever drawn.
-   * The value is also removed from later failure messages.
+   * each character and no part of the value longer than three characters is drawn until then. What is drawn
+   * later is not checked here, use `everShown` for that. Later failure messages leave out the whole value,
+   * also if the terminal wrapped it, but not a mere part of it.
    */
   async typeSecret(
     value: string,
@@ -220,7 +221,10 @@ export class TerminalSession implements AsyncDisposable {
 
   #explain(problem: string): string {
     let screen = this.screen();
-    for (const secret of this.#secrets) screen = screen.replaceAll(secret, "<secret>");
+    for (const secret of this.#secrets) {
+      const characters = [...secret].map((character) => RegExp.escape(character));
+      screen = screen.replace(new RegExp(characters.join("[\\s│]*"), "g"), "<secret>");
+    }
     const state = this.#child.exitCode === null ? "running" : `exited with ${this.#child.exitCode}`;
     return `The terminal ${problem} (program ${state}). Screen:\n${screen}`;
   }

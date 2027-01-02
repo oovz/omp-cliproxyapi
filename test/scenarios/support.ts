@@ -2,8 +2,8 @@ import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import type { Bench } from "../bench/index.ts";
 import type { MessageFacts } from "../bench/record.ts";
-import type { ToolCall, Upstream } from "../bench/upstream.ts";
-import type { OmpProfile, RpcFrame, RpcSession } from "../drivers/index.ts";
+import type { IncomingCall, Reply, ToolCall, Upstream } from "../bench/upstream.ts";
+import type { OmpProfile, RpcFrame, RpcSession, TuiSession } from "../drivers/index.ts";
 
 /** Files of the extension in the agent directory. */
 export const CONFIG = "omp-cliproxyapi.json";
@@ -21,6 +21,18 @@ export const KEY_QUESTION = "API key for http";
 /** Matches a text that the terminal may have wrapped anywhere. Spaces and line breaks do not count. */
 export const wrapped = (text: string): RegExp =>
   new RegExp([...text.replace(/\s/g, "")].map((character) => RegExp.escape(character)).join("\\s*"));
+
+/** The question of `/login` for the key. The last part is OMP's, and only there while the question is open. */
+export const KEY_FIELD = /API key for[\s\S]*to submit/;
+
+/** Answer the questions of `/login`. Without an address, only Enter is pressed. */
+export async function answerLogin(tui: TuiSession, key: string, address = "") {
+  await tui.submit("/login cliproxyapi");
+  await tui.answer("CLIProxyAPI address", address);
+  await tui.waitFor(KEY_FIELD);
+  await tui.typeSecret(key);
+  tui.press("enter");
+}
 
 /** Answer the questions of `omp login cliproxyapi`, which shows what is typed. */
 export async function ompLogin(
@@ -124,6 +136,11 @@ export const inference = (bench: Bench) =>
 export const attempts = (bench: Bench) =>
   inference(bench).map(({ upgrade, client }) => `${upgrade ? "handshake" : "request"} ${client.status}`);
 
+/** Whether OMP passes on a part of a reply with this frame, such as `text_delta`. */
+export function isUpdate({ type, assistantMessageEvent: event }: RpcFrame, kind: string): boolean {
+  return type === "message_update" && Object(event).type === kind;
+}
+
 /** Tools that ran. OMP also reports calls that it drops, and marks their results as not executed. */
 export function toolsRun(frames: RpcFrame[]): string[] {
   const dropped = frames
@@ -149,6 +166,15 @@ export function edit(bench: Bench, id: string, native: boolean, line: string): T
   return { id, name: "edit", ...(native ? { input } : { arguments: { input } }) };
 }
 
+/** Call tools by the names they were offered under. With Messages, OMP puts a "_" in front of them. */
+export function asOffered(reply: Reply, { body }: IncomingCall): Reply {
+  const offered = (body.tools ?? []).map((tool: { name?: string }) => tool.name);
+  const tools = reply.tools?.map((tool) =>
+    offered.includes(`_${tool.name}`) ? { ...tool, name: `_${tool.name}` } : tool,
+  );
+  return { ...reply, tools };
+}
+
 /** Calls and results of the conversation in a request, in order. */
 export const calls = ({ body }: Pick<MessageFacts, "body">): string[] =>
   (body?.turns ?? []).flatMap(({ kind, call }) => (call ? [`${kind} ${call}`] : []));
@@ -166,6 +192,13 @@ export const history = ({ requests }: Pick<Bench["proxy"], "requests">) => reque
 
 /** Run a command of the extension and return what it told the user, one text for each notice. The result comes last. */
 export const command = async (rpc: RpcSession, text: string) => notices((await rpc.prompt(text)).frames);
+
+/** What `/cpa status` says about each subject, by its label and in the order shown. A line without a label is one itself. */
+export async function statusOf(rpc: RpcSession): Promise<Record<string, string>> {
+  const [text = ""] = await command(rpc, "/cpa status");
+  const lines = text.split("\n").map((line) => line.split(/: (.*)/s, 2));
+  return Object.fromEntries(lines.map(([label = "", state = ""]) => [label, state]));
+}
 
 /** Change the address to that of the port `team`, and the key to the second one. */
 export async function moveToTeam(rpc: RpcSession, bench: Bench) {

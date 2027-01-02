@@ -4,6 +4,13 @@ import type { AddressInfo, Server, Socket } from "node:net";
 /** How long to wait for a fixed port that another test run is using. */
 const PORT_WAIT_MS = 60_000;
 
+/**
+ * Every OMP looks for model servers of other programs here whenever it starts: LM Studio, llama.cpp (two) and
+ * Ollama. The system can hand out these ports like any other, and a bench would then count such a request, of
+ * its own OMP or of another one on this machine, as one that the extension sent.
+ */
+const PROBED_BY_OMP = [1234, 8080, 9931, 11434];
+
 /** Milliseconds, or a promise the scenario settles when the wait should end. */
 export type Delay = number | Promise<unknown>;
 
@@ -62,7 +69,7 @@ export interface Listener extends AsyncDisposable {
 }
 
 /**
- * Listens on a loopback port, an ephemeral one unless `port` names it.
+ * Listens on a loopback port, unless `port` names it an ephemeral one that nobody else has a reason to ask.
  * Disposal also drops open and upgraded connections.
  */
 export async function listen(server: Server, port = 0): Promise<Listener> {
@@ -78,7 +85,10 @@ export async function listen(server: Server, port = 0): Promise<Listener> {
     server.listen(port, "127.0.0.1", resolve);
     try {
       await promise;
-      break;
+      if (port !== 0 || !PROBED_BY_OMP.includes((server.address() as AddressInfo).port)) break;
+      const closed = Promise.withResolvers<void>();
+      server.close(() => closed.resolve());
+      await closed.promise;
     } catch (error) {
       const busy = port !== 0 && (error as NodeJS.ErrnoException).code === "EADDRINUSE";
       if (!busy || Date.now() > deadline) throw error;

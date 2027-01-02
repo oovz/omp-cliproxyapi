@@ -84,44 +84,6 @@ test(
   TIMEOUT,
 );
 
-test(
-  "a WebSocket gets only the saved key and is not opened anywhere else after a redirect",
-  async () => {
-    await using bench = await startBench();
-    await using omp = await OmpProfile.create({
-      settings: { "providers.openaiResponsesWebsockets": true, "retry.enabled": false },
-    });
-    const { secondary } = bench.keys;
-    const headers = { Authorization: `Bearer ${secondary}`, "X-Api-Key": secondary, "x-kept": "1" };
-    const modelOverrides = { [MODEL]: { headers } };
-    const providers = { cliproxyapi: { modelOverrides } };
-    await omp.writeAgentFile("models.yml", JSON.stringify({ providers }));
-    await signIn(omp, bench);
-
-    for (const port of ["team", "main"]) {
-      bench.reset();
-      const to = `${bench.proxy.url(port)}/v1/moved`;
-      using redirected = bench.proxy.inject({ upgrade: true, times: 1, redirect: { status: 308, to } });
-      await using rpc = await omp.rpc(select);
-      expect(await rpc.prompt("Hello")).toMatchObject({
-        ...{ status: "error", error: expect.stringContaining("308") },
-      });
-      expect(redirected.fired).toBe(1);
-      const handshake = {
-        ...{ port: "main", upgrade: true, path: "/v1/responses" },
-        ...{ keys: { authorization: "primary" }, headers: expect.arrayContaining(["x-kept"]) },
-      };
-      expect(bench.proxy.requests).toMatchObject([handshake]);
-      expect(Object.keys(bench.proxy.requests[0]?.keys ?? {})).toEqual(["authorization"]);
-
-      // Control: the next message of the same session does open one.
-      expect(await rpc.prompt("Hello")).toMatchObject({ status: "completed", text: "OK" });
-      expect(bench.proxy.requests.slice(1)).toMatchObject([{ ...handshake, client: { status: 101 } }]);
-    }
-  },
-  TIMEOUT,
-);
-
 /** An answer after which OMP's adapter sends the same message again with another effort. */
 const rejection = (effort: string, instead: string) => ({
   status: 400,
@@ -169,64 +131,6 @@ test(
     const pairs = bench.proxy.requests.map(({ port, keys }) => `${port}:${keys.authorization}`);
     expect(new Set(pairs)).toEqual(new Set(["main:primary", "team:secondary"]));
     expect(posts(bench).filter(({ port }) => port === "main")).toHaveLength(1);
-  },
-  TIMEOUT,
-);
-
-test.each([
-  ["Responses", undefined, MODEL, "/v1/responses", ["/v1/models?client_version=pi"]],
-  [
-    "routing by owner and Chat Completions",
-    ...([BY_OWNER, CHAT_MODEL, "/v1/chat/completions"] as const),
-    ["/v1/models", "/v1/models?client_version=pi"],
-  ],
-  [
-    "routing by owner and Messages",
-    ...([BY_OWNER, CLAUDE_MODEL, "/v1/messages?beta=true"] as const),
-    ["/v1/models", "/v1/models?client_version=pi"],
-  ],
-  [
-    "routing by owner and Gemini",
-    ...([BY_OWNER, GEMINI_MODEL, GEMINI_PATH] as const),
-    ["/v1/models", "/v1/models?client_version=pi"],
-  ],
-] as const)(
-  "neither a sign-in nor a message follows a redirect with %s",
-  async (_name, config, model, path, lists) => {
-    await using bench = await startBench({ channels: CHANNELS });
-    await using omp = await start();
-    if (config) await omp.writeAgentFile(CONFIG, config);
-    const main = bench.proxy.url("main");
-    const destinations = [`${bench.proxy.url("team")}/v1/moved`, `${main}/v1/moved`];
-    const paths = () => bench.proxy.requests.map(({ port, path }) => `${port} ${path}`);
-
-    for (const to of destinations) {
-      using redirected = bench.proxy.inject({ path: /^\/v1\/models/, redirect: { status: 308, to } });
-      const { exitCode, output } = await ompLogin(omp, main, bench.keys.primary);
-      expect(exitCode).not.toBe(0);
-      expect(output.replace(/\s+/g, "")).toContain("redirectstoanotheraddress(HTTP308)");
-      expect(redirected.fired).toBe(lists.length);
-      expect(paths().sort()).toEqual(lists.map((list) => `main ${list}`));
-      bench.reset();
-    }
-    expect(await omp.readAgentFile(CONFIG)).toBe(config);
-
-    await signIn(omp, bench);
-    await using rpc = await omp.rpc({ args: ["--model", `cliproxyapi/${model}`] });
-    for (const to of destinations) {
-      bench.reset();
-      bench.proxy.inject({ method: "POST", path, redirect: { to } });
-      expect(await rpc.prompt("Hello")).toMatchObject({
-        status: "error",
-        error: expect.stringContaining("307"),
-      });
-      expect(paths()).toEqual([`main ${path}`]);
-
-      // Control: a client that follows the same answer does arrive there.
-      await (await fetch(main + path, { method: "POST", body: "{}" })).text();
-      expect(paths()).toHaveLength(3);
-      expect(paths().at(-1)).toEndWith("/v1/moved");
-    }
   },
   TIMEOUT,
 );

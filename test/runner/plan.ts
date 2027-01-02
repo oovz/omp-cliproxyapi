@@ -3,7 +3,8 @@ import { resolve } from "node:path";
 
 export const SCENARIO_LIST = resolve(import.meta.dir, "../scenarios.json");
 
-export const PLATFORMS = ["windows", "macos", "linux"] as const;
+/** `all` stands for what every platform has in common. */
+export const PLATFORMS = ["all", "windows", "macos", "linux"] as const;
 export type Platform = (typeof PLATFORMS)[number];
 
 export interface ScenarioDefinition {
@@ -11,9 +12,7 @@ export interface ScenarioDefinition {
   id: string;
   title: string;
   /** Where the scenario must pass before a release. */
-  platforms: "all" | Platform;
-  /** No test exists yet, so CI leaves it out. Adding the test fails until this mark is removed. */
-  pending?: true;
+  platforms: Platform;
 }
 
 /** What the runner tells the test process. */
@@ -65,15 +64,6 @@ export function requiredOn(scenarios: ScenarioDefinition[], platform: Platform):
   return scenarios
     .filter(({ platforms }) => platforms === "all" || platforms === platform)
     .map(({ id }) => id);
-}
-
-/** Scenarios of all platforms, divided into those CI runs and those that nobody has written yet. */
-export function ciPlan(scenarios: ScenarioDefinition[]): { ids: string[]; pending: string[] } {
-  const common = scenarios.filter(({ platforms }) => platforms === "all");
-  return {
-    ids: common.filter(({ pending }) => !pending).map(({ id }) => id),
-    pending: common.filter(({ pending }) => pending).map(({ id }) => id),
-  };
 }
 
 /** An ID passes only if it has at least one case and every one of its cases reported success. */

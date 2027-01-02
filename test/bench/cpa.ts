@@ -5,6 +5,8 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pinnedDownload, releaseCacheDir } from "../drivers/download.ts";
+import { toolEnvironment } from "../drivers/process.ts";
+import { listen } from "./http.ts";
 
 /** Release archives by version, with the digests GitHub publishes for them. */
 const RELEASES = {
@@ -44,7 +46,11 @@ export function releaseAsset(version: CpaVersion, platform: string, arch: string
 }
 
 async function run(command: string, args: string[]): Promise<void> {
-  const child = spawn(command, args, { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
+  const child = spawn(command, args, {
+    env: toolEnvironment(),
+    stdio: ["ignore", "ignore", "pipe"],
+    windowsHide: true,
+  });
   let errors = "";
   child.stderr.on("data", (chunk) => {
     errors += chunk;
@@ -82,11 +88,8 @@ export async function cpaBinary(version: CpaVersion): Promise<string> {
 }
 
 async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as { port: number };
-  await new Promise((resolve) => server.close(resolve));
-  return port;
+  await using listener = await listen(createServer());
+  return listener.port;
 }
 
 /** Nothing listens here, so any request that would leave the machine fails at once. */

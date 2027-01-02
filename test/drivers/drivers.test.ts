@@ -2,7 +2,9 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { temporaryDirectory, writePlugin } from "./fixtures.ts";
+import { toolEnvironment } from "./process.ts";
 import { OmpProfile } from "./profile.ts";
+import { TerminalSession } from "./terminal.ts";
 
 // Every driver against the released OMP binary. The model server and the plugin are stand-ins, so a
 // failure here is a failure of the drivers and not of the extension.
@@ -109,6 +111,20 @@ test(
   },
   TIMEOUT,
 );
+
+test("a failure message leaves out a visible secret that the terminal wrapped", async () => {
+  // Nobody turns the echo of the terminal off, so it shows what is typed.
+  const command = [process.execPath, "-e", "console.log('ready'); process.stdin.resume()"];
+  await using terminal = new TerminalSession(command, { cwd: plugin.path, env: toolEnvironment(), cols: 10 });
+  await terminal.waitFor("ready");
+  const failure = await terminal.typeSecret(SECRET).catch((error: Error) => error.message);
+  expect(failure).toContain("shows the typed secret");
+  // The first part can be drawn alone. Once all of it is there, no message contains it.
+  while (!terminal.everShown(SECRET)) await Bun.sleep(20);
+  const later = await terminal.waitFor("never shown", { timeout: 1 }).catch((error: Error) => error.message);
+  expect(later).toContain("<secret>");
+  expect(later.replace(/\s/g, "")).not.toContain(SECRET);
+});
 
 test(
   "TUI, RPC and print: each completes a conversation",

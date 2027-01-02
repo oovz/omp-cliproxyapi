@@ -7,7 +7,7 @@ import type { MessageFacts } from "../bench/record.ts";
 import type { Reply, ToolCall, UpstreamRecord } from "../bench/upstream.ts";
 import type { RpcSession } from "../drivers/rpc.ts";
 import { type Scenario, scenario } from "../runner/scenario.ts";
-import { edit, formats, history, signIn, stalled, toolsRun } from "./support.ts";
+import { edit, formats, history, isUpdate, signIn, stalled, toolsRun } from "./support.ts";
 
 const NATIVE = "acme/native";
 const PLAIN = "acme/plain";
@@ -147,13 +147,6 @@ scenario("O4", "results stay usable when the next model takes the other format",
 const SETTLE_MS = 1_500;
 const never = new Promise<void>(() => {});
 
-/** Resolves once OMP has passed on an update of this kind. */
-const update = (rpc: RpcSession, kind: string) =>
-  rpc.waitFor(
-    ({ type, assistantMessageEvent }) =>
-      type === "message_update" && (assistantMessageEvent as { type?: string } | undefined)?.type === kind,
-  );
-
 /** Leaves a line behind every time it runs, then takes much longer than the test. */
 function slow(bench: Bench): ToolCall {
   bench.labels.name("bash-1", "bash-1");
@@ -187,7 +180,7 @@ const CANCELLATIONS: Record<string, Cancellation> = {
   },
   "after some text": {
     replies: () => [{ text: "FirstPart.SecondPart", stall: { after: "first-text", until: never } }],
-    moment: ({ rpc }) => update(rpc, "text_delta"),
+    moment: ({ rpc }) => rpc.waitFor((frame) => isUpdate(frame, "text_delta")),
     outcomes: ["caller-closed"],
     ran: [],
   },
@@ -195,7 +188,7 @@ const CANCELLATIONS: Record<string, Cancellation> = {
     replies: (bench) => [
       { tools: [edit(bench, "edit-1", true, "second")], stall: { after: "tools", until: never } },
     ],
-    moment: ({ rpc }) => update(rpc, "toolcall_end"),
+    moment: ({ rpc }) => rpc.waitFor((frame) => isUpdate(frame, "toolcall_end")),
     outcomes: ["caller-closed"],
     ran: [],
   },

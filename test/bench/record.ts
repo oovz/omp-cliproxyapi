@@ -246,7 +246,10 @@ function readBody(pathAndQuery: string, body: Json, labels: Labels): BodyFacts {
 
 const KEY_HEADERS = ["authorization", "x-api-key", "x-goog-api-key", "cf-aig-authorization"];
 const KEY_PARAMETERS = ["key", "auth_token"];
-/** Long enough for enumerated values and labels, too short to keep a prompt by accident. */
+/**
+ * Long enough for enumerated values and labels. It only limits the size and notices a whole body or prompt that
+ * was returned by mistake. A short text passes, so whatever a user or model could have written needs a label.
+ */
 const MAX_FACT_LENGTH = 64;
 
 /** Creates the records of one bench, numbered in order of arrival across all receivers. */
