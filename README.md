@@ -18,10 +18,10 @@
 
 ### Versions and scope
 
-| Program | Minimum | Tested |
-| --- | --- | --- |
-| OMP | 19.8.14 | 19.8.14 |
-| CLIProxyAPI | 7.1.3 | 8.1.38; also 7.1.3 for login, discovery and conversation over all four protocols |
+| Program     | Minimum | Tested                                                                           |
+| ----------- | ------- | -------------------------------------------------------------------------------- |
+| OMP         | 19.8.14 | 19.8.14                                                                          |
+| CLIProxyAPI | 7.1.3   | 8.1.38; also 7.1.3 for login, discovery and conversation over all four protocols |
 
 Newer OMP versions can work if the required interfaces are present. `/cpa status` marks them as untested. On an older or incompatible OMP, `/cpa` explains why the provider is unavailable. Prompts and errors are in English.
 
@@ -29,14 +29,14 @@ Version 0.1.0 connects to one service per profile. It does not manage CLIProxyAP
 
 ## Check or change the connection
 
-| In OMP | What happens |
-| --- | --- |
-| `/cpa` | Show status and the command list. |
-| `/cpa status` | Show the real address, login, catalog age, last refresh failure, routing and the current model's protocol, transport, limits and optimizations. |
-| `/cpa url` | Show just the address and connection state. |
-| `/cpa url <address>` | Change the address. Choose **Enter a new key** or, after checking the destination, **Keep the current key** if offered. |
-| `/cpa key` | Enter a new key for the current address. Never put the key on the command line. |
-| `/logout` | Select CLIProxyAPI to remove the login. New requests stop. The address and routing preference remain. |
+| In OMP               | What happens                                                                                                                                    |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/cpa`               | Show status and the command list.                                                                                                               |
+| `/cpa status`        | Show the real address, login, catalog age, last refresh failure, routing and the current model's protocol, transport, limits and optimizations. |
+| `/cpa url`           | Show just the address and connection state.                                                                                                     |
+| `/cpa url <address>` | Change the address. Choose **Enter a new key** or, after checking the destination, **Keep the current key** if offered.                         |
+| `/cpa key`           | Enter a new key for the current address. Never put the key on the command line.                                                                 |
+| `/logout`            | Select CLIProxyAPI to remove the login. New requests stop. The address and routing preference remain.                                           |
 
 The display commands make no requests and never show the key. `/session` shows the placeholder `https://cliproxyapi.invalid/v1` so that OMP doesn't keep a real address in model entries. Use `/cpa` for the actual address.
 
@@ -52,10 +52,10 @@ A request already underway, including a WebSocket that's opening, can finish on 
 
 The extension saves two settings in `omp-cliproxyapi.json` in the agent directory:
 
-| Setting | Default | Change with |
-| --- | --- | --- |
-| `baseUrl` | `http://127.0.0.1:8317` | `/cpa url <address>` |
-| `routeByModelFamily` | `false` | `/cpa routing on` or `/cpa routing off` |
+| Setting              | Default                 | Change with                             |
+| -------------------- | ----------------------- | --------------------------------------- |
+| `baseUrl`            | `http://127.0.0.1:8317` | `/cpa url <address>`                    |
+| `routeByModelFamily` | `false`                 | `/cpa routing on` or `/cpa routing off` |
 
 The file also holds `binding`, a salted fingerprint of the address and key, not the key. `omp-cliproxyapi-catalog.json` holds the latest model list for that connection. The extension checks the connection before sending authenticated requests, including tool results and searches through CLIProxyAPI. Editing `baseUrl` by hand breaks the match and stops requests. Confirm the connection with `/login` or `/cpa key`. Repair damaged settings before signing in again.
 
@@ -67,12 +67,12 @@ The extension lists visible models from `/v1/models?client_version=pi`. If the s
 
 **By default every model uses standard OpenAI Responses**, regardless of its name. `/cpa routing on` also reads `/v1/models` and matches each full ID to its `owned_by` value, case sensitively. Only an unambiguous match changes the protocol. These paths follow the service root, including any prefix:
 
-| Owner with routing on | Client protocol | Request path |
-| --- | --- | --- |
-| `anthropic` | Anthropic Messages | `/v1/messages` (may include `?beta=true`) |
-| `google`, `antigravity` | Gemini GenerateContent | `/v1beta/models/{id}:streamGenerateContent?alt=sse` |
-| `moonshot` | OpenAI Chat Completions | `/v1/chat/completions` |
-| Anything else, including `openai`, `xai`, missing or conflicting owners | OpenAI Responses | `/v1/responses` |
+| Owner with routing on                                                   | Client protocol         | Request path                                        |
+| ----------------------------------------------------------------------- | ----------------------- | --------------------------------------------------- |
+| `anthropic`                                                             | Anthropic Messages      | `/v1/messages` (may include `?beta=true`)           |
+| `google`, `antigravity`                                                 | Gemini GenerateContent  | `/v1beta/models/{id}:streamGenerateContent?alt=sse` |
+| `moonshot`                                                              | OpenAI Chat Completions | `/v1/chat/completions`                              |
+| Anything else, including `openai`, `xai`, missing or conflicting owners | OpenAI Responses        | `/v1/responses`                                     |
 
 `/cpa routing` shows the setting and model counts by protocol. `/cpa routing off` restores Responses for all models. The setting survives restarts. Without a connection it applies at the next login. Routing chooses the protocol between OMP and CLIProxyAPI, not the upstream service. The extension never tries a different protocol after a refusal.
 
@@ -89,11 +89,11 @@ Only standard Responses can use a WebSocket. CLIProxyAPI must announce `prefer_w
 
 To disable WebSockets only for CLIProxyAPI, find the model ID or add `"*"` for all models under `providers.cliproxyapi.modelOverrides`. Set `preferWebsockets: false` there and restart OMP. An exact ID takes priority. Setting it to `true` cannot turn on a disabled OMP setting.
 
-| What happened | What to do |
-| --- | --- |
-| Connection failed before sending, or handshake returned 404, 405, 426 or 501 | OMP can use SSE at the same address if the connection still matches and you haven't cancelled. |
-| Handshake returned 401, 403, a redirect or another error such as 503 | OMP stops the attempt without switching to SSE. Check the key for 401, permissions and proxies for 403, and the final address for redirects. If a proxy keeps returning `websocket upgrade rejected`, turn WebSockets off. |
-| Socket closed after sending | The extension doesn't replay the message. OMP continues over SSE for that model in this session. With retries enabled, OMP can ask once more, which may cost you twice. |
+| What happened                                                                | What to do                                                                                                                                                                                                                 |
+| ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Connection failed before sending, or handshake returned 404, 405, 426 or 501 | OMP can use SSE at the same address if the connection still matches and you haven't cancelled.                                                                                                                             |
+| Handshake returned 401, 403, a redirect or another error such as 503         | OMP stops the attempt without switching to SSE. Check the key for 401, permissions and proxies for 403, and the final address for redirects. If a proxy keeps returning `websocket upgrade rejected`, turn WebSockets off. |
+| Socket closed after sending                                                  | The extension doesn't replay the message. OMP continues over SSE for that model in this session. With retries enabled, OMP can ask once more, which may cost you twice.                                                    |
 
 > [!IMPORTANT]
 > After the handshake, CLIProxyAPI 8.1.38 can close the socket without giving a reason when an upstream returns 401 or 403. With OMP retries off, you may see only `stream closed before a terminal response event was received`. To see the reason, disable WebSockets for your next attempt or enable OMP retries to let it ask again over SSE.
@@ -136,7 +136,7 @@ providers:
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `contextWindow`               | Context window in tokens                                                                                                                                             |
 | `maxTokens`                   | Output limit in tokens                                                                                                                                               |
-| `omitMaxOutputTokens`         | For Responses and Chat Completions, if CLIProxyAPI doesn't announce a limit, set `maxTokens` and set this field to `false` to send your limit. |
+| `omitMaxOutputTokens`         | For Responses and Chat Completions, if CLIProxyAPI doesn't announce a limit, set `maxTokens` and set this field to `false` to send your limit.                       |
 | `input`                       | Input types: `text` and `image`                                                                                                                                      |
 | `cost`                        | US dollars per million tokens. OMP uses it to estimate costs.                                                                                                        |
 | `compat.uncachedInstructions` | `true` sends system instructions as developer messages, `false` sends them in the `instructions` field. This applies only to OpenAI Responses, the default protocol. |
@@ -172,10 +172,10 @@ With Messages, OMP identifies itself as Claude Code: it prepends fixed identity 
 
 Check which field the error names. For the affected model in `modelOverrides`, change only the relevant setting and restart OMP:
 
-| Rejected field | Fix |
-| --- | --- |
-| `developer` message | Set `compat.uncachedInstructions: false` to use top-level `instructions`. OMP normally chooses developer messages for recognized GPT-6.2 and newer names. The example above shows how to opt in for an alias. |
-| `configuration_update` | Set `compat.supportsConfigurationUpdate: false` to send the thinking level on each request instead. |
+| Rejected field         | Fix                                                                                                                                                                                                           |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `developer` message    | Set `compat.uncachedInstructions: false` to use top-level `instructions`. OMP normally chooses developer messages for recognized GPT-6.2 and newer names. The example above shows how to opt in for an alias. |
+| `configuration_update` | Set `compat.supportsConfigurationUpdate: false` to send the thinking level on each request instead.                                                                                                           |
 
 ## Retries and charges
 
@@ -219,7 +219,7 @@ OMP may choose a cheaper listed model such as `gpt-6-luna`, `claude-haiku-4-5` o
 
 Ordinary conversation summaries through CLIProxyAPI use the same connection checks as chat. Two optional OMP settings bypass the extension. Both are off by default. Use only endpoints you trust:
 
-| OMP setting | What the endpoint receives |
-| --- | --- |
-| `compaction.remoteEndpoint` | Conversation content to summarize. OMP also sends the current key **only if the path ends in `/chat/completions`**. |
-| A model's `modelOverrides` with `remoteCompaction` enabled and an endpoint specified | Conversation content **and the current key**, regardless of the endpoint path. |
+| OMP setting                                                                          | What the endpoint receives                                                                                          |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `compaction.remoteEndpoint`                                                          | Conversation content to summarize. OMP also sends the current key **only if the path ends in `/chat/completions`**. |
+| A model's `modelOverrides` with `remoteCompaction` enabled and an endpoint specified | Conversation content **and the current key**, regardless of the endpoint path.                                      |

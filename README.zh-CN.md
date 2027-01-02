@@ -18,10 +18,10 @@
 
 ### 版本与范围
 
-| 程序 | 最低版本 | 已测版本 |
-| --- | --- | --- |
-| OMP | 19.8.14 | 19.8.14 |
-| CLIProxyAPI | 7.1.3 | 8.1.38；另用 7.1.3 测过登录、模型发现和四种协议的对话 |
+| 程序        | 最低版本 | 已测版本                                              |
+| ----------- | -------- | ----------------------------------------------------- |
+| OMP         | 19.8.14  | 19.8.14                                               |
+| CLIProxyAPI | 7.1.3    | 8.1.38；另用 7.1.3 测过登录、模型发现和四种协议的对话 |
 
 新版 OMP 如果保留了所需接口，仍可使用，`/cpa status` 会标明未经测试。如果 OMP 版本过旧或不兼容，`/cpa` 会说明提供方不可用的原因。提示和错误信息均为英文。
 
@@ -29,14 +29,14 @@
 
 ## 查看或更换连接
 
-| OMP 命令 | 用途 |
-| --- | --- |
-| `/cpa` | 显示状态和命令列表。 |
-| `/cpa status` | 显示真实地址、登录状态、目录获取时间、最近的刷新失败、路由，以及当前模型的协议、传输方式、限额和优化项。 |
-| `/cpa url` | 只显示地址和连接状态。 |
+| OMP 命令             | 用途                                                                                                                      |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `/cpa`               | 显示状态和命令列表。                                                                                                      |
+| `/cpa status`        | 显示真实地址、登录状态、目录获取时间、最近的刷新失败、路由，以及当前模型的协议、传输方式、限额和优化项。                  |
+| `/cpa url`           | 只显示地址和连接状态。                                                                                                    |
 | `/cpa url <address>` | 更换地址。选择 **Enter a new key**（输入新 Key）。如果有 **Keep the current key**（保留当前 Key）选项，核对接收方后再选。 |
-| `/cpa key` | 为当前地址输入新 Key。不要把 Key 写在命令行中。 |
-| `/logout` | 选择 CLIProxyAPI，删除登录。此后不再发出新请求，地址和路由设置保留。 |
+| `/cpa key`           | 为当前地址输入新 Key。不要把 Key 写在命令行中。                                                                           |
+| `/logout`            | 选择 CLIProxyAPI，删除登录。此后不再发出新请求，地址和路由设置保留。                                                      |
 
 查看状态的命令不联网，也不显示 Key。`/session` 显示的是占位地址 `https://cliproxyapi.invalid/v1`，以免 OMP 在模型条目中保留真实地址。请用 `/cpa` 查看实际地址。
 
@@ -52,10 +52,10 @@
 
 扩展在 agent 目录的 `omp-cliproxyapi.json` 中保存两项设置：
 
-| 设置 | 默认值 | 修改方式 |
-| --- | --- | --- |
-| `baseUrl` | `http://127.0.0.1:8317` | `/cpa url <address>` |
-| `routeByModelFamily` | `false` | `/cpa routing on` 或 `/cpa routing off` |
+| 设置                 | 默认值                  | 修改方式                                |
+| -------------------- | ----------------------- | --------------------------------------- |
+| `baseUrl`            | `http://127.0.0.1:8317` | `/cpa url <address>`                    |
+| `routeByModelFamily` | `false`                 | `/cpa routing on` 或 `/cpa routing off` |
 
 文件中还有 `binding`，即地址与 Key 的加盐指纹，不含 Key 本身。`omp-cliproxyapi-catalog.json` 保存该连接最新的模型列表。扩展在发送带认证信息的请求前核对连接，包括工具结果回传和经 CLIProxyAPI 的搜索。手工修改 `baseUrl` 会导致指纹不匹配，扩展随即停止发送。请用 `/login` 或 `/cpa key` 重新确认连接。配置文件损坏时，先修复再登录。
 
@@ -67,12 +67,12 @@
 
 **默认所有模型都走标准 OpenAI Responses**，与名称无关。执行 `/cpa routing on` 后，扩展还会读取 `/v1/models`，用完整 ID 匹配 `owned_by`，区分大小写。只有归属明确且命中例外时才改变协议。下表中的路径都接在服务根地址之后，保留原有前缀：
 
-| 开启路由后的归属 | 客户端协议 | 请求路径 |
-| --- | --- | --- |
-| `anthropic` | Anthropic Messages | `/v1/messages`（可能带 `?beta=true`） |
-| `google`、`antigravity` | Gemini GenerateContent | `/v1beta/models/{id}:streamGenerateContent?alt=sse` |
-| `moonshot` | OpenAI Chat Completions | `/v1/chat/completions` |
-| 其他情况，包括 `openai`、`xai`、归属缺失或冲突 | OpenAI Responses | `/v1/responses` |
+| 开启路由后的归属                               | 客户端协议              | 请求路径                                            |
+| ---------------------------------------------- | ----------------------- | --------------------------------------------------- |
+| `anthropic`                                    | Anthropic Messages      | `/v1/messages`（可能带 `?beta=true`）               |
+| `google`、`antigravity`                        | Gemini GenerateContent  | `/v1beta/models/{id}:streamGenerateContent?alt=sse` |
+| `moonshot`                                     | OpenAI Chat Completions | `/v1/chat/completions`                              |
+| 其他情况，包括 `openai`、`xai`、归属缺失或冲突 | OpenAI Responses        | `/v1/responses`                                     |
 
 `/cpa routing` 显示当前设置和各协议的模型数。`/cpa routing off` 让所有模型恢复使用 Responses。设置在重启后保留。未连接时，设置在下次登录时生效。路由只决定 OMP 与 CLIProxyAPI 之间使用的协议，不指定上游渠道。请求被拒绝后，扩展不会换协议重发。
 
@@ -89,11 +89,11 @@
 
 如果只希望 CLIProxyAPI 停用 WebSocket，请用模型 ID 指定单个模型，或用 `"*"` 指定所有模型。在 `providers.cliproxyapi.modelOverrides` 的对应条目下设 `preferWebsockets: false`，然后重启 OMP。完整 ID 优先。设为 `true` 也不能绕过 OMP 中已关闭的开关。
 
-| 情况 | 处理方式 |
-| --- | --- |
-| 发送前连接失败，或握手返回 404、405、426、501 | 只要连接仍然匹配且你没有取消，OMP 就可以在同一地址改用 SSE。 |
-| 握手返回 401、403、重定向或 503 等其他错误 | OMP 停止本次尝试，不改用 SSE。401 请检查 Key，403 请检查权限和代理，重定向请核对最终地址。如果代理总是返回 `websocket upgrade rejected`，请关闭 WebSocket。 |
-| 发送后断线 | 扩展不会重发消息。OMP 在本会话中改用 SSE 访问该模型。如果开启了重试，OMP 可能再请求一次，产生两次费用。 |
+| 情况                                          | 处理方式                                                                                                                                                    |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 发送前连接失败，或握手返回 404、405、426、501 | 只要连接仍然匹配且你没有取消，OMP 就可以在同一地址改用 SSE。                                                                                                |
+| 握手返回 401、403、重定向或 503 等其他错误    | OMP 停止本次尝试，不改用 SSE。401 请检查 Key，403 请检查权限和代理，重定向请核对最终地址。如果代理总是返回 `websocket upgrade rejected`，请关闭 WebSocket。 |
+| 发送后断线                                    | 扩展不会重发消息。OMP 在本会话中改用 SSE 访问该模型。如果开启了重试，OMP 可能再请求一次，产生两次费用。                                                     |
 
 > [!IMPORTANT]
 > 握手成功后，如果上游返回 401 或 403，CLIProxyAPI 8.1.38 可能直接关闭连接而不说明原因。关闭 OMP 重试时，你可能只看到 `stream closed before a terminal response event was received`。要查看原因，请关闭 WebSocket 后再试，或开启 OMP 重试，让它通过 SSE 再请求一次。
@@ -136,7 +136,7 @@ providers:
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | `contextWindow`               | 上下文窗口，单位为 token                                                                                                   |
 | `maxTokens`                   | 输出上限，单位为 token                                                                                                     |
-| `omitMaxOutputTokens`         | 使用 Responses 或 Chat Completions 且 CLIProxyAPI 未公布上限时，设置 `maxTokens` 的同时将此项设为 `false`。 |
+| `omitMaxOutputTokens`         | 使用 Responses 或 Chat Completions 且 CLIProxyAPI 未公布上限时，设置 `maxTokens` 的同时将此项设为 `false`。                |
 | `input`                       | 输入类型：`text` 和 `image`                                                                                                |
 | `cost`                        | 每百万 token 的价格，单位为美元。OMP 用它估算费用。                                                                        |
 | `compat.uncachedInstructions` | `true` 表示以 developer 消息发送系统指令，`false` 表示放在 `instructions` 字段中发送。只对默认协议 OpenAI Responses 有效。 |
@@ -172,10 +172,10 @@ OMP 提供目录和协议都支持的推理档位。即使没有可选档位，�
 
 先看错误中提到哪个字段。在 `modelOverrides` 中找到受影响的模型，只修改相关设置，然后重启 OMP：
 
-| 被拒绝的字段 | 处理方式 |
-| --- | --- |
-| `developer` 消息 | 设置 `compat.uncachedInstructions: false`，改用顶层 `instructions`。对于能识别为 GPT-6.2 及更新版本的名称，OMP 通常使用开发者消息。上面的示例说明如何为别名开启。 |
-| `configuration_update` | 设置 `compat.supportsConfigurationUpdate: false`，改为每次请求直接指定推理档位。 |
+| 被拒绝的字段           | 处理方式                                                                                                                                                          |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `developer` 消息       | 设置 `compat.uncachedInstructions: false`，改用顶层 `instructions`。对于能识别为 GPT-6.2 及更新版本的名称，OMP 通常使用开发者消息。上面的示例说明如何为别名开启。 |
+| `configuration_update` | 设置 `compat.supportsConfigurationUpdate: false`，改为每次请求直接指定推理档位。                                                                                  |
 
 ## 重试与计费
 
@@ -219,7 +219,7 @@ OMP 可能改用列表中较便宜的模型，例如 `gpt-6-luna`、`claude-haik
 
 经 CLIProxyAPI 生成普通会话摘要时，扩展会像对话时一样核对连接。OMP 有两项可选设置会绕过扩展，默认都关闭。请只填写你信任的端点：
 
-| OMP 设置 | 端点收到的内容 |
-| --- | --- |
-| `compaction.remoteEndpoint` | 待压缩的对话内容。**只有路径以 `/chat/completions` 结尾时**，OMP 才会附上当前 Key。 |
-| 在模型的 `modelOverrides` 中启用 `remoteCompaction` 并填写端点 | 不论端点路径是什么，都会收到**对话内容和当前 Key**。 |
+| OMP 设置                                                       | 端点收到的内容                                                                      |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `compaction.remoteEndpoint`                                    | 待压缩的对话内容。**只有路径以 `/chat/completions` 结尾时**，OMP 才会附上当前 Key。 |
+| 在模型的 `modelOverrides` 中启用 `remoteCompaction` 并填写端点 | 不论端点路径是什么，都会收到**对话内容和当前 Key**。                                |
