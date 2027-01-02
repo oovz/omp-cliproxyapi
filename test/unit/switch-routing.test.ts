@@ -153,6 +153,22 @@ test.each(["enhanced", "ownership"] as const)(
   },
 );
 
+test("a list already on its way when the key was rejected cannot restore inference", async () => {
+  const { answers, modelRegistry } = await connected();
+  const held = hold(answers.enhanced);
+  answers.enhanced = held.answer;
+  const pending = refreshModels({ modelRegistry });
+  await held.asked;
+  answers.enhanced = () => list({ a: {} });
+  answers.ownership = REJECTED;
+  expect(await message(switchRouting({ modelRegistry }, "family"))).toContain("rejected this API key");
+  held.release();
+  await pending;
+  expect(profile.read(SNAPSHOT)).toBeUndefined();
+  expect((await modelListStatus({ modelRegistry } as never)).join()).toContain("rejected this API key");
+  expect(await refreshModels({ modelRegistry })).toEqual({ models: 1 });
+});
+
 test("a newer command cancels one that has saved nothing yet, and its late answer changes nothing", async () => {
   const { answers, cpa, modelRegistry, state } = await connected();
   const before = files();
@@ -242,7 +258,7 @@ const thaw = () => {
 };
 
 test("if the setting cannot be saved, nothing changes", async () => {
-  const { modelRegistry, state } = await connected();
+  const { answers, modelRegistry, state } = await connected();
   const before = files();
   freeze(CONFIG);
   try {
@@ -256,9 +272,9 @@ test("if the setting cannot be saved, nothing changes", async () => {
   expect(state()).toEqual(OFF);
   // The lists that were fetched for it are not used by a later refresh.
   await updateConfig({ routeByModelFamily: true });
-  const { fetchedAt } = profile.json(SNAPSHOT);
+  answers.enhanced = () => list({ fresh: {} });
   await refreshModels({ modelRegistry });
-  expect(profile.json(SNAPSHOT).fetchedAt).not.toBe(fetchedAt);
+  expect(Object.keys(profile.json(SNAPSHOT).rows)).toEqual(["fresh"]);
 });
 
 test.each(["family", "default"] as const)(

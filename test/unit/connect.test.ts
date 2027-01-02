@@ -230,6 +230,24 @@ test("a list of another process with the same time is not taken for the own one"
   await expect(late).rejects.toThrow("discarded");
 });
 
+test("an address edit alone invalidates pending refreshes, including rejections", async () => {
+  let answer = () => catalog("old");
+  await using cpa = serve(() => answer());
+  await signIn(cpa.url);
+  await discoverModels(KEY);
+  const confirmed = profile.json(CONFIG);
+  const saved = profile.read(SNAPSHOT);
+  for (const result of [() => catalog("new"), rejected]) {
+    profile.write(CONFIG, confirmed);
+    answer = () => {
+      profile.write(CONFIG, { ...confirmed, baseUrl: `${cpa.url}/other` });
+      return result();
+    };
+    await expect(discoverModels(KEY)).rejects.toThrow("discarded");
+    expect(profile.read(SNAPSHOT)).toBe(saved);
+  }
+});
+
 test("a late answer is an error if this process has published nothing newer", async () => {
   let refreshing = false;
   await using cpa = serve(async () => {

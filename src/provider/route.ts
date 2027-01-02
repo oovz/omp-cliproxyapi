@@ -1,8 +1,6 @@
 import type { Api, Model } from "@oh-my-pi/pi-ai/types";
 import { PROTOCOLS } from "../catalog/models.ts";
-import { lastFailure } from "../catalog/refresh.ts";
-import { isKeyRejection } from "../catalog/request.ts";
-import { readSnapshot, type SnapshotRow } from "../catalog/snapshot.ts";
+import { readSnapshot, rejection, type SnapshotRow } from "../catalog/snapshot.ts";
 import type { Connection } from "../connection/current.ts";
 import type { Sending } from "../protocols/protocol.ts";
 import { Refusal } from "../refusal.ts";
@@ -27,8 +25,7 @@ export function requireRoute(
 ): Route {
   const snapshot = readSnapshot(connection.digest);
   if (!snapshot) {
-    const isRejected = isKeyRejection(lastFailure(connection));
-    throw new Refusal(isRejected ? requestText.noModelListForKey : requestText.noModelList);
+    throw new Refusal(rejection(connection.digest) ? requestText.noModelListForKey : requestText.noModelList);
   }
   const sending = PROTOCOLS.find(({ api }) => api === model.api)?.sending;
   // Without a known protocol there is no other ID than the one OMP shows.

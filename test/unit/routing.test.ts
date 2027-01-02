@@ -195,22 +195,23 @@ for (const list of ["enhanced", "ownership"] as const) {
   test(`a key rejected for the ${list} list counts, even if the other one fails first`, async () => {
     const answers = working();
     const other = list === "enhanced" ? "ownership" : "enhanced";
-    const failed = Promise.withResolvers<void>();
+    let failed: PromiseWithResolvers<void>;
     await using cpa = serve(async (path) => {
       const asked = path.endsWith(ENHANCED) ? "enhanced" : "ownership";
-      if (answers[asked] === rejected) {
-        await failed.promise;
-        // The other answer has to be there first.
-        await Bun.sleep(50);
-      } else setTimeout(failed.resolve);
+      if (answers[asked] === rejected) await failed.promise;
       return answers[asked]();
     });
     await signIn(cpa.url).done;
     await discoverModels(KEY);
     expect(profile.read(SNAPSHOT)).toBeDefined();
 
+    failed = Promise.withResolvers<void>();
     answers[list] = rejected;
-    answers[other] = () => new Response("", { status: 503 });
+    answers[other] = () => {
+      // Release the rejection on the next turn, after the competing error has been sent.
+      setImmediate(failed.resolve);
+      return new Response("", { status: 503 });
+    };
     const { done, saved } = signIn(`${cpa.url}/new/v1`, OTHER_KEY);
     cpa.requests.length = 0;
     await expect(done).rejects.toThrow("rejected this API key");
@@ -219,6 +220,7 @@ for (const list of ["enhanced", "ownership"] as const) {
     expect(saved).toEqual([]);
     expect(profile.read(SNAPSHOT)).toBeDefined();
 
+    failed = Promise.withResolvers<void>();
     await expect(discoverModels(KEY)).rejects.toThrow("rejected this API key");
     expect(profile.read(SNAPSHOT)).toBeUndefined();
   });

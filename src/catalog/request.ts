@@ -51,14 +51,24 @@ export async function fetchCatalogs(
   signal?: AbortSignal,
 ): Promise<Catalogs> {
   const fetchedAt = new Date().toISOString();
-  const request = (path: string) => requestList(root, path, key, permit, signal);
-  // At the same time, because OMP waits only 15 seconds for a list of models.
-  const enhanced = enhancedCatalog(root, request);
-  const ownership = mode === "family" ? ownershipCatalog(root, request) : undefined;
-  // A rejected key matters more than any other failure, so the first failure does not decide.
-  for (const result of await Promise.allSettled([enhanced, ownership])) {
-    if (result.status === "rejected" && isKeyRejection(result.reason)) throw result.reason;
+  if (mode === "default") {
+    const enhanced = await enhancedCatalog(root, (path) => requestList(root, path, key, permit, signal));
+    return { fetchedAt, enhanced };
   }
+  const stop = new AbortController();
+  const pending = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+  const request = (path: string) => requestList(root, path, key, permit, pending);
+  // Both lists normally succeed together. A partial list would leave us guessing which models to suspend.
+  // Only a key rejection is conclusive on its own. Defer other failures until both requests have answered.
+  const defer = (error: unknown) => {
+    if (isKeyRejection(error)) {
+      stop.abort();
+      throw error;
+    }
+  };
+  const enhanced = enhancedCatalog(root, request);
+  const ownership = ownershipCatalog(root, request);
+  await Promise.all([enhanced.catch(defer), ownership.catch(defer)]);
   return { fetchedAt, enhanced: await enhanced, ownership: await ownership };
 }
 
