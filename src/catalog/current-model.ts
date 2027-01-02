@@ -1,16 +1,16 @@
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { PROVIDER_ID } from "../identity.ts";
+import { realModelId } from "../protocols/merged-models.ts";
 import { explain } from "../refusal.ts";
 import { catalogText } from "../text/catalog.ts";
 import { protocolName } from "../text/protocol.ts";
-import { realIds } from "./host-list.ts";
 import { currentSnapshot } from "./snapshot.ts";
 
 type Model = NonNullable<ExtensionContext["model"]>;
 
 /** Everything that decides how a model is used. OMP keeps the old values until the model is selected again. */
 const COMPARED = [
-  ...["api", "requestModelId", "contextWindow", "maxTokens", "omitMaxOutputTokens"],
+  ...["api", "requestModelId", "contextWindow", "maxContextWindow", "maxTokens", "omitMaxOutputTokens"],
   ...["input", "reasoning", "thinking", "compat"],
 ] as (keyof Model)[];
 
@@ -37,8 +37,7 @@ export class CurrentModel {
   #isDue = false;
   #isWatching = false;
   #isClosed = false;
-  /** What OMP was given last. */
-  #given: Model | undefined;
+  #adjusted: { listed: Model; selected: Model } | undefined;
   /** The missing model that the user has been told about. */
   #reported: string | undefined;
 
@@ -91,14 +90,17 @@ export class CurrentModel {
     this.#reported = undefined;
     // Selecting ends the use of a fallback model and is recorded in the session, so never without need.
     if (isSame(model, listed)) return;
-    // OMP fits some values to the settings of the session. Giving it the same model again changes nothing.
-    if (this.#given?.id === model.id && isSame(this.#given, listed)) return;
+    // Do not fight OMP's session-specific limits. A manual selection can invalidate the result even
+    // when the registry is offering exactly the same row as before.
+    const adjusted = this.#adjusted;
+    if (adjusted?.selected === model && isSame(adjusted.listed, listed)) return;
 
     const level = this.#pi.getThinkingLevel();
     if (!(await this.#pi.setModel(listed))) return;
-    this.#given = listed;
     const selected = this.#ctx.model;
-    if (selected?.id !== model.id || isSame(model, selected)) return;
+    if (selected?.id !== model.id) return;
+    this.#adjusted = isSame(selected, listed) ? undefined : { listed, selected };
+    if (isSame(model, selected)) return;
     this.#notify(
       catalogText.modelChanged(model.id, {
         protocol: selected.api === model.api ? undefined : protocolName(selected.api),
@@ -130,7 +132,7 @@ export class CurrentModel {
     const snapshot = currentSnapshot();
     if (!snapshot || this.#reported === model.id) return;
     // OMP can also have merged it with another model. It then still works.
-    if (realIds(model).some((id) => Object.hasOwn(snapshot.rows, id))) return;
+    if (Object.hasOwn(snapshot.rows, realModelId(model, this.#pi.getThinkingLevel()))) return;
     this.#reported = model.id;
     this.#notify(catalogText.modelGone(model.id));
   }

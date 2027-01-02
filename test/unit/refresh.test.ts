@@ -189,6 +189,7 @@ test("nothing is selected without a change, after a failure and for other provid
 
 test.each<[string, object]>([
   ["window", { context_window: 1000 }],
+  ["maximum window", { max_context_window: 400_000 }],
   ["output limit", { max_tokens: 1000 }],
   ["input types", { input_modalities: ["text", "image"] }],
   ["levels", LEVELS("low")],
@@ -436,6 +437,21 @@ test("a model that OMP merged with another one is not reported as gone", async (
   await refreshByOmp();
   expect(offered()).toEqual([pair[0]]);
   expect(session.notices).toEqual([]);
+});
+
+test("removing the selected base model still matters when its thinking variant survives", async () => {
+  const { cpa, modelRegistry, model, refreshByOmp, offered } = await connected();
+  const variant = { "pair-thinking": LEVELS("low", "high") };
+  cpa.answer = () => list({ pair: LEVELS("low", "high"), ...variant });
+  await refreshByOmp();
+  expect(offered()).toEqual(["pair"]);
+  const session = openSession(modelRegistry, { model: model("pair") });
+  session.session.level = "off";
+  await session.emit("session_start");
+  cpa.answer = () => list(variant);
+  await refreshByOmp();
+  expect(offered()).toEqual(["pair-thinking"]);
+  expect(session.notices).toEqual([expect.stringContaining("no longer offers pair,")]);
 });
 
 test("a failure that OMP does not show is reported only if it stops everything", async () => {

@@ -40,7 +40,7 @@ const paths = (bench: Bench) => bench.proxy.requests.map(({ path }) => path).sor
 /** Send a message and expect it at `path`, and nothing else. */
 async function talk(bench: Bench, rpc: RpcSession, path: string, id = MODEL) {
   bench.proxy.requests.length = 0;
-  await rpc.request({ type: "set_model", provider: "cliproxyapi", modelId: id });
+  if (id !== MODEL) await rpc.request({ type: "set_model", provider: "cliproxyapi", modelId: id });
   expect(await rpc.prompt("Hello")).toMatchObject({ status: "completed", text: "OK" });
   expect(bench.proxy.requests).toMatchObject([{ method: "POST", path, body: { model: id } }]);
   bench.proxy.requests.length = 0;
@@ -118,6 +118,19 @@ scenario("R3", "on and off, each with a restart, and nothing to do the second ti
   }
   expect(others[0]).toContain("other/model openai-completions");
   for (const list of others) expect(list).toEqual(others[0] ?? []);
+});
+
+scenario("R3", "returning to a model does not lose a second protocol change", async (s) => {
+  const { bench, omp } = await connected(s);
+  await using rpc = await omp.rpc(SELECT);
+  await routing(rpc, "on", ON);
+  await talk(bench, rpc, CHAT);
+  await rpc.request({ type: "set_model", provider: "cliproxyapi", modelId: "acme/coder" });
+  await routing(rpc, "off", OFF);
+  await rpc.request({ type: "set_model", provider: "cliproxyapi", modelId: MODEL });
+  await talk(bench, rpc, RESPONSES);
+  await routing(rpc, "on", ON);
+  await talk(bench, rpc, CHAT);
 });
 
 scenario("R3", "input that is not on or off only shows the usage", async (s) => {
