@@ -9,7 +9,7 @@ type Fields = Record<string, unknown>;
 
 /** OMP reads the first of these that exists and ignores the others. */
 const FILES = ["models.yml", "models.yaml", "models.json"];
-/** Changes models but not where requests and keys go, so it works together with the extension. */
+/** No competing provider. OMP's optional remote compaction endpoint is outside the extension's hooks. */
 const ALLOWED = "modelOverrides";
 
 /**
@@ -29,16 +29,18 @@ export function providerConflict(): string | undefined {
 }
 
 /**
- * Whether the user's `modelOverrides` replace this field of one of these models. As in OMP, the keys are
- * case-sensitive and `*` also stands for slashes.
+ * OMP matches wildcards against the logical ID only. An exact entry for a retired alias applies only
+ * when there is no direct entry for the logical model.
  */
-export function overrides(field: "api" | "thinking", ids: readonly string[]): boolean {
-  return Object.entries((readEntry()?.entry[ALLOWED] ?? {}) as Record<string, Fields | undefined>).some(
-    ([key, override]) => {
-      if (override?.[field] === undefined) return false;
-      const pattern = new RegExp(`^${key.split("*").map(RegExp.escape).join(".*")}$`, "s");
-      return ids.some((id) => pattern.test(id));
-    },
+export function overrides(field: "api" | "thinking", id: string, alias: string): boolean {
+  const entries = (readEntry()?.entry[ALLOWED] ?? {}) as Record<string, Fields | undefined>;
+  const own = Object.hasOwn(entries, id) ? entries[id] : Object.hasOwn(entries, alias) && entries[alias];
+  if (own && own[field] !== undefined) return true;
+  return Object.entries(entries).some(
+    ([key, override]) =>
+      key.includes("*") &&
+      override?.[field] !== undefined &&
+      new RegExp(`^${key.split("*").map(RegExp.escape).join(".*")}$`, "s").test(id),
   );
 }
 

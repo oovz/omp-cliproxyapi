@@ -19,7 +19,7 @@ import {
   writeSnapshot,
 } from "./snapshot.ts";
 
-export type RefreshResult = { models: number } | { error: unknown };
+export type RefreshResult = { models: number; blocked?: number } | { error: unknown };
 
 /** Told once what the refresh after a sign-in brought. */
 export type RefreshReport = (result: RefreshResult, connection: Connection) => void;

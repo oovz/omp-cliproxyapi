@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { hostListMatches } from "../../src/catalog/host-list.ts";
+import { compareHostList } from "../../src/catalog/host-list.ts";
 import { useEmptyProfile } from "./support.ts";
 
 const profile = useEmptyProfile();
@@ -7,12 +7,12 @@ const RESPONSES = "openai-responses";
 const CHAT = "openai-completions";
 
 const matches = (offered: object[], rows: Record<string, string>) =>
-  hostListMatches(
+  compareHostList(
     { getProviderModels: () => offered.map((model) => ({ api: RESPONSES, ...model })) } as never,
     Object.fromEntries(
       Object.entries(rows).map(([id, api]) => [id, { api, websockets: false, grammarTools: false }]),
     ),
-  );
+  ) !== undefined;
 
 test.each([
   ["the same models", [{ id: "a" }, { id: "b" }], { b: RESPONSES, a: RESPONSES }, true],
@@ -55,6 +55,7 @@ test.each([
   ["x-thinking", true],
   ["*", true],
   ["*x*", true],
+  ["*-thinking", false],
   ["X", false],
   ["y*", false],
 ])("the hidden half of a pair is not missed if the user replaced its levels for %j: %p", (key, expected) => {

@@ -505,4 +505,13 @@ test("a protocol in modelOverrides does not cause a refresh at every start", asy
   await session.emit("session_start");
   expect(cpa.requests).toBe(0);
   expect([session.selected, session.notices]).toEqual([[], []]);
+  expect(await refreshModels({ modelRegistry })).toEqual({ models: 0, blocked: 1 });
+
+  // A landing by OMP is not awaited. An override lookup failure must still be reported.
+  profile.write("models.yml", "providers: {");
+  cpa.answer = () => list({ a: { context_window: 555_000 } });
+  await modelRegistry.refreshDiscoverableProviders(["cliproxyapi"], "online");
+  await Bun.sleep(0);
+  expect(session.notices.join()).toContain("models.yml");
+  expect(session.session.model?.contextWindow).toBe(555_000);
 });

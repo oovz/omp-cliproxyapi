@@ -46,7 +46,7 @@ export async function connect(proposal: Proposal): Promise<{ connection: Connect
 
 /** What to tell the user once a connection is saved and the refresh after it has ended. */
 export function describeConnected(root: string, result: RefreshResult): string {
-  if ("models" in result) return connectionText.connected(root, result.models);
+  if ("models" in result) return connectionText.connected(root, result.models, result.blocked);
   return connectionText.connectedWithoutModels(root, explain(result.error));
 }
 

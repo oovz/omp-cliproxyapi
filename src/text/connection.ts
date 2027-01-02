@@ -1,3 +1,5 @@
+import { availability } from "./catalog.ts";
+
 const CONFIRM = "Run /login or /cpa key to confirm the connection.";
 
 export const connectionText = {
@@ -32,10 +34,10 @@ export const connectionText = {
   notSaved: (reason: string) => `The connection could not be saved. The previous one is unchanged. ${reason}`,
   notRestored: (reason: string, undoReason: string) =>
     `The connection could not be changed, and the previous settings could not be put back. CLIProxyAPI is stopped, so nothing is sent. To reconnect, run /login and enter the address and the API key again.\nCause: ${reason}\nCause of the failed undo: ${undoReason}`,
-  connected: (address: string, models: number) =>
-    models === 0
+  connected: (address: string, models: number, blocked?: number) =>
+    models === 0 && !blocked
       ? `Connected to ${address}, but it offers no models.`
-      : `Connected to ${address}. ${models === 1 ? "1 model is" : `${models} models are`} available.`,
+      : `Connected to ${address}. ${availability(models, blocked)}`,
   connectedWithoutModels: (address: string, reason: string) =>
     `Connected to ${address}, but the model list was not updated. Run /cpa refresh. ${reason}`,
 

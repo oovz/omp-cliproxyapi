@@ -12,6 +12,6 @@ export const refresh: Subcommand = {
     if (args.length > 0) throw new Refusal(commandText.usage(commandText.refresh.usage));
     const result = await refreshModels(ctx);
     if ("error" in result) say(ctx, describeFailure(ctx, result.error), "error");
-    else say(ctx, catalogText.refreshed(result.models), "info");
+    else say(ctx, catalogText.refreshed(result.models, result.blocked), result.blocked ? "warning" : "info");
   },
 };

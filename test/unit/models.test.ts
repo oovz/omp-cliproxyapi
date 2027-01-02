@@ -198,6 +198,25 @@ test("only listed models appear, under their full names, with what sending needs
   });
 });
 
+test("opaque IDs survive serialization and terminal control characters never reach OMP", () => {
+  const unsafe = ["escape\u001b[2J", "control\u0085", "override\u202e", "isolate\u2066", "mark\u200e"];
+  const { models, rows } = describeCatalogs({
+    fetchedAt: "2026-01-01",
+    enhanced: [
+      { slug: "__proto__", visibility: "list" },
+      ...unsafe.flatMap((name, i) => [
+        { slug: name, visibility: "list" },
+        { slug: `safe/${i}`, visibility: "list", display_name: name },
+      ]),
+    ],
+  });
+  const ids = ["__proto__", ...unsafe.map((_, i) => `safe/${i}`)];
+  expect(models.map(({ id, name }) => [id, name])).toEqual(ids.map((id) => [id, id]));
+  const stored = JSON.parse(JSON.stringify(rows));
+  expect(Object.keys(stored)).toEqual(ids);
+  for (const id of ids) expect(stored[id].api).toBe("openai-responses");
+});
+
 test("the list keeps what CLIProxyAPI really announces, never what stands in for it", () => {
   const announced = (fields: object) =>
     describeCatalogs({

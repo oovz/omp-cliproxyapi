@@ -323,6 +323,13 @@ scenario("P3", "a model with another protocol in modelOverrides is refused", asy
   // For the other protocol OMP first tries out what the model can do. Every attempt is refused as well.
   expect([...new Set(notices(turn.frames))]).toEqual([reason]);
   expect(bench.proxy.requests).toEqual([]);
+  const refreshed = notices((await rpc.prompt("/cpa refresh")).frames).join();
+  expect(refreshed).toContain("1 model is available");
+  expect(refreshed).toContain("modelOverrides");
+  expect(refreshed).toContain("api");
+  expect(bench.proxy.requests).toMatchObject([
+    { method: "GET", path: expect.stringMatching(ENHANCED_CATALOG) },
+  ]);
   // Only that model.
   await rpc.request({ type: "set_model", provider: "cliproxyapi", modelId: "acme/writer" });
   expect(await rpc.prompt("Hello")).toMatchObject({ status: "completed", text: "OK" });

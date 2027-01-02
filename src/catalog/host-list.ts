@@ -11,26 +11,33 @@ type Offered = ReturnType<ModelRegistry["getProviderModels"]>[number];
  * The models of CLIProxyAPI that one model of OMP stands for. OMP shows pairs such as `x` and `x-thinking` as
  * one model that picks the real one by reasoning level.
  */
-export function realIds({ id, requestModelId, thinking }: Offered): string[] {
+function realIds({ id, requestModelId, thinking }: Offered): string[] {
   const routes = Object.values(thinking?.effortRouting ?? {});
   return routes.length > 0 ? routes : [requestModelId ?? id];
 }
 
 /**
- * Whether OMP offers exactly the models of the snapshot, with the same protocols. OMP keeps a list of its own
- * with its own cache, so the two can differ, and then models are missing or refused when they are used.
- * Differences that the user's settings make on purpose do not count, because no refresh can remove them.
+ * Undefined means OMP has a different list. A protocol override is not repairable by refreshing, but
+ * its models must not be counted as available. Count each real ID only once, even with several levels.
  */
-export function hostListMatches(registry: Pick<ModelRegistry, "getProviderModels">, rows: SnapshotRows) {
+export function compareHostList(registry: Pick<ModelRegistry, "getProviderModels">, rows: SnapshotRows) {
   const offered = new Map<string, string>();
+  let blocked = 0;
   for (const model of registry.getProviderModels(PROVIDER_ID)) {
     for (const id of realIds(model)) {
+      if (offered.has(id)) continue;
       const row = Object.hasOwn(rows, id) ? rows[id] : undefined;
-      if (!row || (row.api !== model.api && !overrides("api", [model.id, id]))) return false;
+      if (!row) return;
+      if (row.api !== model.api) {
+        if (!overrides("api", model.id, id)) return;
+        blocked++;
+      }
       offered.set(id, row.api);
     }
   }
-  return Object.keys(rows).every((id) => offered.has(id) || isHiddenByOverride(id, rows, offered));
+  const ids = Object.keys(rows);
+  if (!ids.every((id) => offered.has(id) || isHiddenByOverride(id, rows, offered))) return;
+  return blocked ? { models: ids.length - blocked, blocked } : { models: ids.length };
 }
 
 /**
@@ -41,5 +48,5 @@ function isHiddenByOverride(id: string, rows: SnapshotRows, offered: ReadonlyMap
   const { logicalId, thinkingVariant } = collapseVariantId(PROVIDER_ID, id);
   const base = thinkingVariant ? logicalId : stripThinkingVariantSuffix(id);
   if (base === undefined || offered.get(base) !== rows[id]?.api) return false;
-  return overrides("thinking", [base, id]);
+  return overrides("thinking", base, id);
 }

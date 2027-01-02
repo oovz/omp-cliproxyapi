@@ -4,6 +4,16 @@ const REMAINING = {
   none: "There is no model list now, so nothing is sent until a refresh succeeds.",
 };
 
+export const availability = (models: number, blocked = 0) => {
+  const count = models === 1 ? "1 model is" : `${models} models are`;
+  return (
+    `${count} available.` +
+    (blocked
+      ? ` ${blocked} unavailable because "modelOverrides" changes the protocol. Remove "api" and restart OMP.`
+      : "")
+  );
+};
+
 export const catalogText = {
   keyRejected: () => "CLIProxyAPI rejected this API key. Check the key, then run /login or /cpa key.",
   redirected: (root: string, status: number) =>
@@ -30,10 +40,10 @@ export const catalogText = {
     "The connection or its settings changed during the refresh, so the result was discarded. Run /cpa refresh again.",
 
   // Refreshing
-  refreshed: (models: number) =>
-    models === 0
+  refreshed: (models: number, blocked?: number) =>
+    models === 0 && !blocked
       ? "The model list is up to date, but CLIProxyAPI offers no models."
-      : `The model list is up to date. ${models === 1 ? "1 model is" : `${models} models are`} available.`,
+      : `The model list is up to date. ${availability(models, blocked)}`,
   refreshFailed: (reason: string, remaining: "whole" | "partial" | "none") =>
     `The model list could not be refreshed. ${reason}\n${REMAINING[remaining]}`,
   notTakenOver:

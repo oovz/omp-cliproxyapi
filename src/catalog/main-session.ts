@@ -7,7 +7,7 @@ import { readConfig } from "../profile/config.ts";
 import { explain, Refusal } from "../refusal.ts";
 import { catalogText } from "../text/catalog.ts";
 import { CurrentModel } from "./current-model.ts";
-import { hostListMatches } from "./host-list.ts";
+import { compareHostList } from "./host-list.ts";
 import { lastFailure, quietly, type RefreshResult, repeatPublished } from "./refresh.ts";
 import { currentSnapshot, readSnapshot } from "./snapshot.ts";
 
@@ -32,7 +32,13 @@ export function watchModels(pi: ExtensionAPI): void {
     const model = new CurrentModel(pi, ctx);
     const repair = repairList(ctx.modelRegistry);
     const unsubscribe = ctx.modelRegistry.onCatalogLanded(async () => {
-      if (!(await repair())) await model.update();
+      // OMP invokes listeners synchronously and does not catch asynchronous errors.
+      try {
+        if (await repair()) return;
+      } catch (error) {
+        notify(explain(error));
+      }
+      await model.update();
     });
     currentModels.add(model);
     current = model;
@@ -81,10 +87,10 @@ export async function refreshModels({
   try {
     await quietly(() => modelRegistry.refreshDiscoverableProviders([PROVIDER_ID], "online"));
     // At once, because other refreshes of OMP change the same state.
-    const models = landedModels(modelRegistry);
+    const result = landedModels(modelRegistry);
     // OMP announces the list too, but does not wait for what follows from it.
     await Promise.all([...currentModels].map((model) => model.update()));
-    return { models };
+    return result;
   } catch (error) {
     return { error };
   }
@@ -103,14 +109,15 @@ async function savedConnection({ authStorage }: ModelRegistry): Promise<Connecti
  * The number of models after a refresh. Throws a Refusal unless it really succeeded. That a refresh has ended,
  * and even that a list has landed, says nothing: after a failure OMP lands the previous list once more.
  */
-function landedModels(modelRegistry: ModelRegistry): number {
+function landedModels(modelRegistry: ModelRegistry) {
   const { status, error } = modelRegistry.getProviderDiscoveryState(PROVIDER_ID) ?? {};
   if (status !== "ok" && status !== "empty") throw new Refusal(error ?? catalogText.notTakenOver);
   const snapshot = currentSnapshot();
   // The settings changed on the way, and OMP got the list that fitted them before.
   if (!snapshot || snapshot.mode !== routingMode(readConfig())) throw new Refusal(catalogText.superseded);
-  if (!hostListMatches(modelRegistry, snapshot.rows)) throw new Refusal(catalogText.notTakenOver);
-  return Object.keys(snapshot.rows).length;
+  const result = compareHostList(modelRegistry, snapshot.rows);
+  if (!result) throw new Refusal(catalogText.notTakenOver);
+  return result;
 }
 
 /**
@@ -123,7 +130,7 @@ function repairList(modelRegistry: ModelRegistry): () => Promise<boolean> {
   let tried: string | undefined;
   return async () => {
     const snapshot = currentSnapshot();
-    if (!snapshot || hostListMatches(modelRegistry, snapshot.rows)) {
+    if (!snapshot || compareHostList(modelRegistry, snapshot.rows)) {
       tried = undefined;
       return false;
     }
@@ -139,7 +146,13 @@ function repairList(modelRegistry: ModelRegistry): () => Promise<boolean> {
 function remainingList(modelRegistry: ModelRegistry): "whole" | "partial" | "none" {
   const snapshot = currentSnapshot();
   if (!snapshot) return "none";
-  return hostListMatches(modelRegistry, snapshot.rows) ? "whole" : "partial";
+  try {
+    const result = compareHostList(modelRegistry, snapshot.rows);
+    return result && !result.blocked ? "whole" : "partial";
+  } catch (error) {
+    if (error instanceof Refusal) return "partial";
+    throw error;
+  }
 }
 
 /** Never throws. Says why a saved key is not used, because OMP then only reports that there are no models. */
@@ -149,7 +162,7 @@ async function checkAtStart(ctx: ExtensionContext): Promise<void> {
     if (!(await modelRegistry.authStorage.keys.peek(PROVIDER_ID))) return;
     const connection = await savedConnection(modelRegistry);
     const snapshot = readSnapshot(connection.digest);
-    if (snapshot?.mode === connection.mode && hostListMatches(modelRegistry, snapshot.rows)) return;
+    if (snapshot?.mode === connection.mode && compareHostList(modelRegistry, snapshot.rows)) return;
     // Joins a refresh that OMP has already started for the same connection.
     const result = await refreshModels(ctx);
     // Only what went wrong with CLIProxyAPI. A list that OMP does not take over, for example because the user
