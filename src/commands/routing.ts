@@ -2,6 +2,7 @@ import type { ExtensionCommandContext } from "@oh-my-pi/pi-coding-agent";
 import { switchRouting } from "../catalog/routing.ts";
 import type { RoutingMode } from "../connection/current.ts";
 import { Refusal } from "../refusal.ts";
+import { inspectProfile } from "../status/connection.ts";
 import { modelListStatus, protocolCounts } from "../status/model-list.ts";
 import { routingStatus } from "../status/routing.ts";
 import { commandText } from "../text/command.ts";
@@ -31,5 +32,6 @@ export const routing: Subcommand = {
 /** The first lines are the same as in `/cpa status`. */
 async function overview(ctx: ExtensionCommandContext): Promise<string[]> {
   const items = [routingStatus, modelListStatus, protocolCounts];
-  return (await Promise.all(items.map((item) => item(ctx)))).flat();
+  const profile = await inspectProfile(ctx);
+  return items.flatMap((item) => item(profile));
 }

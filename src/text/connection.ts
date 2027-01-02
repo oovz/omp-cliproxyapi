@@ -56,5 +56,4 @@ export const connectionText = {
   // Status
   address: (address: string) => `Address: ${address}`,
   stateConnected: "CLIProxyAPI is connected.",
-  stateUnconfirmed: `CLIProxyAPI is stopped because the saved key is not confirmed for this address. ${CONFIRM}`,
 };

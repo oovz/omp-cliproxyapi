@@ -7,6 +7,7 @@ import { connectionStatus } from "../../src/status/connection.ts";
 import { effortUpdatesStatus } from "../../src/status/effort-updates.ts";
 import { grammarToolsStatus } from "../../src/status/grammar-tools.ts";
 import { describeHost } from "../../src/status/host.ts";
+import { inspectStatus } from "../../src/status/index.ts";
 import { instructionsStatus } from "../../src/status/instructions.ts";
 import { limitsStatus } from "../../src/status/limits.ts";
 import { protocolStatus } from "../../src/status/protocol.ts";
@@ -22,7 +23,17 @@ afterEach(() => {
   delete process.env[KEY];
 });
 
-const context = (model?: object) => ({ model, cwd: "/nowhere" }) as unknown as ExtensionCommandContext;
+const context = (model?: object) =>
+  ({
+    model,
+    cwd: "/nowhere",
+    modelRegistry: {
+      authStorage: {
+        keys: { peek: async () => KEY, source: () => undefined },
+        credentials: { get: () => undefined },
+      },
+    },
+  }) as unknown as ExtensionCommandContext;
 const own = (compat: object, more: object = {}) =>
   context({ provider: "cliproxyapi", api: "openai-responses", reasoning: false, compat, ...more });
 
@@ -31,14 +42,15 @@ test.each([
   ["a model of another provider", context({ provider: "other", api: "openai-responses", compat: {} })],
 ])("with %s, every item says that it does not apply", async (_case, ctx) => {
   const reason = "does not apply, because the current model is not from CLIProxyAPI";
-  expect(await instructionsStatus(ctx)).toEqual([`Developer instructions: ${reason}`]);
-  expect(await cacheStatus(ctx)).toEqual([`Prompt cache: ${reason}`]);
-  expect(await protocolStatus(ctx)).toEqual([`Protocol of the current model: ${reason}`]);
-  expect(await effortUpdatesStatus(ctx)).toEqual([`Thinking level updates: ${reason}`]);
-  expect(await grammarToolsStatus(ctx)).toEqual([`Native grammar tools: ${reason}`]);
-  expect(await limitsStatus(ctx)).toEqual([`Limits and input types: ${reason}`]);
-  expect(await realModelStatus(ctx)).toEqual([]);
-  expect(await transportStatus(ctx)).toEqual([`Transport: ${reason}`]);
+  const status = await inspectStatus(ctx);
+  expect(instructionsStatus(status)).toEqual([`Developer instructions: ${reason}`]);
+  expect(cacheStatus(status)).toEqual([`Prompt cache: ${reason}`]);
+  expect(protocolStatus(status)).toEqual([`Protocol of the current model: ${reason}`]);
+  expect(effortUpdatesStatus(status)).toEqual([`Thinking level updates: ${reason}`]);
+  expect(grammarToolsStatus(status)).toEqual([`Native grammar tools: ${reason}`]);
+  expect(limitsStatus(status)).toEqual([`Limits and input types: ${reason}`]);
+  expect(realModelStatus(status)).toEqual([]);
+  expect(transportStatus(status)).toEqual([`Transport: ${reason}`]);
 });
 
 const NOT_ANNOUNCED = "CLIProxyAPI does not announce WebSockets for this model";
@@ -47,7 +59,7 @@ const SETTING_OFF =
   '"OpenAI Responses WebSockets" is off in OMP. To turn it on, open /settings and choose Providers. It also affects other providers';
 const ALLOWED =
   "WebSocket is allowed. If OMP cannot open one, it can go back to SSE, which is not visible here";
-const NOT_LISTED = "unknown, because the saved model list does not contain this model";
+const NOT_LISTED = "unknown, because no matching model in a usable list can be confirmed";
 const MIXED_PAIR = { thinking: { effortRouting: { off: "plain", low: "socket" } } };
 
 test.each<[string, boolean | undefined, string, object?, string?]>([
@@ -63,19 +75,23 @@ test.each<[string, boolean | undefined, string, object?, string?]>([
   [`SSE, because ${NOT_ANNOUNCED}`, undefined, "plain"],
   [NOT_LISTED, true, "removed"],
   [NOT_LISTED, true, "constructor"],
-  ["SSE, because only the OpenAI Responses protocol", true, "socket", { api: "openai-completions" }],
+  ["SSE, because only the OpenAI Responses protocol", true, "chat", { api: "openai-completions" }],
   [ALLOWED, true, "pair", MIXED_PAIR, "low"],
   [`SSE, because ${NOT_ANNOUNCED}`, true, "pair", MIXED_PAIR, "off"],
-])("transport: %s (setting %p, %s, %j, level %p)", async (state, setting, id, changes, level) => {
+])("transport: %s (setting %p, %s, %j, level %p)", async (state, setting, id, ...[changes, level]) => {
   const binding = createBinding("http://127.0.0.1:1", KEY);
   profile.write(CONFIG, { baseUrl: "http://127.0.0.1:1", binding });
   const plain = { api: "openai-responses", websockets: false, grammarTools: false };
-  const rows = { plain, socket: { ...plain, websockets: true } };
+  const rows = {
+    plain,
+    socket: { ...plain, websockets: true },
+    chat: { ...plain, api: "openai-completions" },
+  };
   profile.write(SNAPSHOT, { digest: binding.digest, mode: "default", fetchedAt: "2026-01-01", rows });
   const settings =
     setting === undefined ? undefined : Settings.isolated({ "providers.openaiResponsesWebsockets": setting });
-  const [line] = await withActiveSettings(settings, () =>
-    transportStatus(own({}, { id, ...changes }), level),
+  const [line] = transportStatus(
+    await withActiveSettings(settings, () => inspectStatus(own({}, { id, ...changes }), level)),
   );
   expect(line).toStartWith(`Transport: ${state}`);
 });
@@ -88,14 +104,14 @@ test.each([
   ["off, ", own({ supportsDeveloperRole: true })],
   ["do not apply to the protocol of this model", own({}, { api: "anthropic-messages" })],
 ])("developer instructions: %s", async (state, ctx) => {
-  const [line] = await instructionsStatus(ctx);
+  const [line] = instructionsStatus(await inspectStatus(ctx));
   expect(line).toStartWith(`Developer instructions: ${state}`);
 });
 
 const UPDATES = { supportsConfigurationUpdate: true };
 
 test.each([
-  ["on, OMP sends a new level as an update", own(UPDATES, { reasoning: true })],
+  ["on, OMP can send a new level as an update", own(UPDATES, { reasoning: true })],
   ["off, ", own({ supportsConfigurationUpdate: false }, { reasoning: true })],
   ["do not apply, because the model has no thinking levels", own(UPDATES)],
   [
@@ -103,13 +119,15 @@ test.each([
     own(UPDATES, { reasoning: true, api: "openai-completions" }),
   ],
 ])("thinking level updates: %s", async (state, ctx) => {
-  const [line] = await effortUpdatesStatus(ctx);
+  const [line] = effortUpdatesStatus(
+    await withActiveSettings(Settings.isolated({}), () => inspectStatus(ctx)),
+  );
   expect(line).toStartWith(`Thinking level updates: ${state}`);
 });
 
 const ON = "on, OMP tools with a grammar are sent in their native format";
 const OFF = "off, CLIProxyAPI does not announce them for this model, so all tools are sent as functions";
-const UNKNOWN = "unknown, because the saved model list does not contain this model";
+const UNKNOWN = "unknown, because no matching model in a usable list can be confirmed";
 const NATIVE = { api: "openai-responses", websockets: false, grammarTools: true };
 
 test.each<[string, string, object?]>([
@@ -120,16 +138,18 @@ test.each<[string, string, object?]>([
   ["do not apply to the protocol of this model", "native", { api: "anthropic-messages" }],
   [UNKNOWN, "removed"],
   [UNKNOWN, "constructor"],
-])("native grammar tools: %s (%s, %j)", async (state, id, changes) => {
+])("native grammar tools: %s (%s, %j)", async (state, id, ...[changes]) => {
   const binding = createBinding("http://127.0.0.1:1", KEY);
   profile.write(CONFIG, { baseUrl: "http://127.0.0.1:1", binding });
   const rows = { native: NATIVE, plain: { ...NATIVE, grammarTools: false } };
   profile.write(SNAPSHOT, { digest: binding.digest, mode: "default", fetchedAt: "2026-01-01", rows });
-  expect(await grammarToolsStatus(own({}, { id, ...changes }))).toEqual([`Native grammar tools: ${state}`]);
+  expect(grammarToolsStatus(await inspectStatus(own({}, { id, ...changes })))).toEqual([
+    `Native grammar tools: ${state}`,
+  ]);
 });
 
 test("without a usable model list the state of native grammar tools is unknown", async () => {
-  const status = () => grammarToolsStatus(own({}, { id: "native" }));
+  const status = async () => grammarToolsStatus(await inspectStatus(own({}, { id: "native" })));
   const unknown = [`Native grammar tools: ${UNKNOWN}`];
   expect(await status()).toEqual(unknown);
   // The connection line of the status explains damaged settings, so this one must not take its place.
@@ -147,7 +167,9 @@ test("without a usable model list the state of native grammar tools is unknown",
 });
 
 test("a cache setting that cannot be read is not guessed", async () => {
-  expect(await cacheStatus(own({}))).toEqual(["Prompt cache: unknown, the OMP setting could not be read"]);
+  expect(cacheStatus(await inspectStatus(own({})))).toEqual([
+    "Prompt cache: unknown, the OMP setting could not be read",
+  ]);
 });
 
 test("a variable with the name of the saved key is named as the reason, because a new sign-in would not help", async () => {
@@ -156,9 +178,9 @@ test("a variable with the name of the saved key is named as the reason, because 
     credentials: { get: () => ({ type: "api_key", key: KEY }) },
   };
   const ctx = { modelRegistry: { authStorage } } as unknown as ExtensionCommandContext;
-  expect((await connectionStatus(ctx))[0]).toContain("not confirmed for this address");
+  expect(connectionStatus(await inspectStatus(ctx))[0]).toContain("not confirmed");
   process.env[KEY] = OTHER_KEY;
-  expect((await connectionStatus(ctx))[0]).toContain("Rename the variable");
+  expect(connectionStatus(await inspectStatus(ctx))[0]).toContain("Rename the variable");
 });
 
 test("only an OMP that is newer than the tested one is called untested", () => {
@@ -171,7 +193,7 @@ test("only an OMP that is newer than the tested one is called untested", () => {
 test("routing by owner is shown as saved, and as unknown while the settings are damaged", async () => {
   const state = async (settings: unknown) => {
     profile.write(CONFIG, settings);
-    return (await routingStatus(context()))[0];
+    return routingStatus(await inspectStatus(context()))[0];
   };
   expect(await state({})).toBe("Routing by model owner: off");
   expect(await state({ routeByModelFamily: true })).toBe("Routing by model owner: on");
@@ -192,22 +214,59 @@ test.each([
   const plain = { ...NATIVE, grammarTools: false };
   save({ pair: plain, "pair-thinking": NATIVE });
   const pair = own({}, PAIR);
-  const [line = "", ...more] = await realModelStatus(pair, level);
+  const status = await inspectStatus(pair, level);
+  const [line = "", ...more] = realModelStatus(status);
   expect(line).toStartWith(`Model asked at the current thinking level: ${id}. `);
   expect(more).toEqual([]);
-  expect(await grammarToolsStatus(pair, level)).toEqual([`Native grammar tools: ${tools}`]);
-  expect(await protocolStatus(pair, level)).toEqual([`Protocol of the current model: ${protocol}`]);
+  expect(grammarToolsStatus(status)).toEqual([`Native grammar tools: ${tools}`]);
+  expect(protocolStatus(status)).toEqual([`Protocol of the current model: ${protocol}`]);
 
   // The other half of the pair does not help, because a request would be refused.
   save({ [id === "pair" ? "pair-thinking" : "pair"]: NATIVE });
-  expect((await protocolStatus(pair, level))[0]).toStartWith("Protocol of the current model: none, ");
-  expect(await grammarToolsStatus(pair, level)).toEqual([`Native grammar tools: ${UNKNOWN}`]);
+  const removed = await inspectStatus(pair, level);
+  expect(protocolStatus(removed)[0]).toStartWith("Protocol of the current model: none, ");
+  expect(grammarToolsStatus(removed)).toEqual([`Native grammar tools: ${UNKNOWN}`]);
+});
+
+test("external thinking can switch the real model and all of its advertised capabilities", async () => {
+  const binding = createBinding("http://127.0.0.1:1", KEY);
+  profile.write(CONFIG, { baseUrl: "http://127.0.0.1:1", binding });
+  const rows = {
+    pair: { ...NATIVE, grammarTools: false },
+    "pair-thinking": { ...NATIVE, websockets: true, announced: { maxTokens: 1000 } },
+  };
+  profile.write(SNAPSHOT, { digest: binding.digest, mode: "default", fetchedAt: "2026-01-01", rows });
+  const settings = Settings.isolated({
+    externalThinking: true,
+    "providers.openaiResponsesWebsockets": true,
+    "providers.cacheRetention": "none",
+  });
+  await withActiveSettings(settings, async () => {
+    const pair = own(UPDATES, { ...USED, ...PAIR, reasoning: true });
+    const status = await inspectStatus(pair, "low");
+    expect(realModelStatus(status)[0]).toContain("external thinking");
+    expect(transportStatus(status)[0]).toContain("unknown");
+    expect(grammarToolsStatus(status)[0]).toContain("unknown");
+    expect(limitsStatus(status).join()).not.toContain("announces");
+    expect(effortUpdatesStatus(status)[0]).toStartWith("Thinking level updates: off, ");
+    expect(realModelStatus(await inspectStatus(pair, "off"))[0]).toContain(": pair.");
+  });
+});
+
+test("a protocol mismatch cannot borrow flags from another route", async () => {
+  const binding = createBinding("http://127.0.0.1:1", KEY);
+  profile.write(CONFIG, { baseUrl: "http://127.0.0.1:1", binding });
+  const rows = { changed: { ...NATIVE, api: "openai-completions", websockets: true } };
+  profile.write(SNAPSHOT, { digest: binding.digest, mode: "family", fetchedAt: "2026-01-01", rows });
+  const status = await inspectStatus(own({}, { id: "changed" }));
+  expect(transportStatus(status)[0]).toContain("unknown");
+  expect(grammarToolsStatus(status)[0]).toContain("unknown");
 });
 
 test("a model that stands only for itself has no line about its real ID", async () => {
   const levels = { efforts: ["low", "high"] };
   for (const thinking of [undefined, levels])
-    expect(await realModelStatus(own({}, { id: "native", thinking }), "low")).toEqual([]);
+    expect(realModelStatus(await inspectStatus(own({}, { id: "native", thinking }), "low"))).toEqual([]);
 });
 
 test.each<[string, string, object?]>([
@@ -216,12 +275,12 @@ test.each<[string, string, object?]>([
   ["none, because the model list no longer contains the model", "removed"],
   ["none, because the model list no longer contains the model", "constructor"],
   ["unclear, because the model list names another protocol", "chat"],
-])("protocol of the current model: %s (%s, %j)", async (state, id, changes) => {
+])("protocol of the current model: %s (%s, %j)", async (state, id, ...[changes]) => {
   const binding = createBinding("http://127.0.0.1:1", KEY);
   profile.write(CONFIG, { baseUrl: "http://127.0.0.1:1", binding });
   const rows = { native: NATIVE, chat: { ...NATIVE, api: "openai-completions" } };
   profile.write(SNAPSHOT, { digest: binding.digest, mode: "family", fetchedAt: "2026-01-01", rows });
-  const [line] = await protocolStatus(own({}, { id, ...changes }));
+  const [line] = protocolStatus(await inspectStatus(own({}, { id, ...changes })));
   expect(line).toStartWith(`Protocol of the current model: ${state}`);
 });
 
@@ -231,7 +290,7 @@ async function limits(model: object, announced?: unknown, level?: string) {
   profile.write(CONFIG, { baseUrl: "http://127.0.0.1:1", binding });
   const rows = { shown: NATIVE, asked: { ...NATIVE, announced } };
   profile.write(SNAPSHOT, { digest: binding.digest, mode: "default", fetchedAt: "2026-01-01", rows });
-  return limitsStatus(own({}, { id: "asked", ...USED, ...model }), level);
+  return limitsStatus(await inspectStatus(own({}, { id: "asked", ...USED, ...model }), level));
 }
 
 const USED = { contextWindow: 200_000, maxTokens: 5_000, input: ["text"] };
@@ -267,7 +326,7 @@ test.each([
   { contextWindow: null, maxTokens: 1.5, input: [{}, "video"] },
 ])("with %j in the saved list there is no comparison, and the list stays usable", async (announced) => {
   expect(await limits({}, announced)).toEqual(NOT_COMPARED);
-  expect((await protocolStatus(own({}, { id: "asked" })))[0]).toContain("OpenAI Responses");
+  expect(protocolStatus(await inspectStatus(own({}, { id: "asked" })))[0]).toContain("OpenAI Responses");
 });
 
 test("the larger window, which CLIProxyAPI announces too, is no difference", async () => {
@@ -282,6 +341,12 @@ test("an output limit that requests leave out is marked, unless the protocol nee
   expect(await output("openai-responses")).toBe(omitted);
   expect(await output("openai-completions")).toBe(omitted);
   expect(await output("anthropic-messages")).toBe("Output limit: 16,384 tokens");
+});
+
+test("an omitted request limit is still compared to what the service announced", async () => {
+  const [, output] = await limits({ maxTokens: 9000, omitMaxOutputTokens: true }, USED);
+  expect(output).toContain("Requests name no limit");
+  expect(output).toContain("CLIProxyAPI announces 5,000");
 });
 
 test("a merged pair is compared with the model that is really asked", async () => {

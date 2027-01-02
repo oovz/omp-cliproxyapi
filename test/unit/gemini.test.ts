@@ -155,7 +155,7 @@ test("an unknown output limit is left out, every other one is sent and shown as 
   await using cpa = serveGemini();
   connect(cpa.url);
   const output = async (target: Model<"google-generative-ai">) =>
-    (await limitsStatus({ model: target } as never)).find((line) => line.startsWith("Output limit"));
+    limitsStatus({ current: { model: target } }).find((line) => line.startsWith("Output limit"));
   const NOT_SENT = "Output limit: 16,384 tokens, only for OMP itself. Requests name no limit";
   const known = { ...EFFORTS, max_tokens: 16_384 };
   for (const [target, options, sent, shown] of [

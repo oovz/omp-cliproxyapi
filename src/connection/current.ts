@@ -52,7 +52,7 @@ export function usableConnection(key: string | undefined): Connection | undefine
 }
 
 /** Why OMP does not offer the saved key, if it has one but offers another text in its place. */
-export function keyObstacle(storage: AuthStorage): string | undefined {
+function keyObstacle(storage: AuthStorage): string | undefined {
   if (usesRuntimeKey(storage)) return connectionText.runtimeKey;
   // Confirming the key again would not help: OMP replaces it by the value of the variable every time.
   const saved = storage.credentials.get(PROVIDER_ID);

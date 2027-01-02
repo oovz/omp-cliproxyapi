@@ -5,6 +5,7 @@ import type { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-regis
 import { describeFailure, refreshModels, watchModels } from "../../src/catalog/main-session.ts";
 import { updateConfig } from "../../src/profile/config.ts";
 import { trackSession } from "../../src/sessions.ts";
+import { inspectProfile } from "../../src/status/connection.ts";
 import { modelListStatus } from "../../src/status/model-list.ts";
 import { list, useRegistry } from "./registry.ts";
 import { CONFIG, SNAPSHOT, useEmptyProfile } from "./support.ts";
@@ -91,12 +92,14 @@ test.each<[string, () => Response, string, string]>([
     expect(text).toContain(reason);
     expect(text).toContain(rest);
     expect(offered()).toEqual(["a"]);
-    expect((await modelListStatus({ modelRegistry } as never)).join("\n")).toContain(`Last refresh: failed.`);
+    expect(modelListStatus(await inspectProfile({ modelRegistry })).join("\n")).toContain(
+      `Last refresh: failed.`,
+    );
 
     cpa.answer = () => list({ a: {}, b: {} });
     expect(await refreshModels({ modelRegistry })).toEqual({ models: 2 });
     expect(offered()).toEqual(["a", "b"]);
-    expect((await modelListStatus({ modelRegistry } as never)).join("\n")).not.toContain("Last refresh");
+    expect(modelListStatus(await inspectProfile({ modelRegistry })).join("\n")).not.toContain("Last refresh");
   },
 );
 

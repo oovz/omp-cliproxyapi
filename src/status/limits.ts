@@ -1,11 +1,8 @@
 import type { Model } from "@oh-my-pi/pi-ai/types";
 import { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
-import { type Announced, validAnnounced } from "../catalog/announced.ts";
+import { validAnnounced } from "../catalog/announced.ts";
 import { PROTOCOLS } from "../catalog/models.ts";
-import { currentSnapshot } from "../catalog/snapshot.ts";
-import { PROVIDER_ID } from "../identity.ts";
 import { gemini, leavesOutLimit } from "../protocols/gemini.ts";
-import { realModelId } from "../protocols/merged-models.ts";
 import { statusText } from "../text/status.ts";
 import type { StatusItem } from "./index.ts";
 
@@ -17,9 +14,10 @@ const { label, window, output, input, levels, unknown, tokens, notSent, noLevels
  * CLIProxyAPI announces, because OMP has rules for some model names and the user has `modelOverrides`. The
  * extension does not work against either, it only names the difference.
  */
-export const limitsStatus: StatusItem = ({ model }, level) => {
-  if (model?.provider !== PROVIDER_ID) return [statusText.line(label, statusText.otherProvider)];
-  const announced = announcedFor(realModelId(model, level));
+export const limitsStatus: StatusItem = ({ current }) => {
+  if (!current) return [statusText.line(label, statusText.otherProvider)];
+  const { model, route } = current;
+  const announced = validAnnounced(route?.row?.announced ?? {});
   const { contextWindow, maxTokens } = model;
   const maximum = maxTokens === null ? unknown : tokens(maxTokens);
   return [
@@ -33,7 +31,7 @@ export const limitsStatus: StatusItem = ({ model }, level) => {
     ),
     statusText.line(
       output,
-      isLimitSent(model) ? maximum + compare(maxTokens, announced.maxTokens) : notSent(maximum),
+      (isLimitSent(model) ? maximum : notSent(maximum)) + compare(maxTokens, announced.maxTokens),
     ),
     statusText.line(
       input,
@@ -48,11 +46,6 @@ const compare = <T extends number | string>(used: T | null, announced: T | false
   announced && used !== announced
     ? differs(typeof announced === "number" ? announced.toLocaleString("en-US") : announced)
     : "";
-
-function announcedFor(id: string): Announced {
-  const { rows = {} } = currentSnapshot() ?? {};
-  return validAnnounced((Object.hasOwn(rows, id) && rows[id]?.announced) || {});
-}
 
 function isLimitSent(model: Model): boolean {
   const { api, maxTokens, omitMaxOutputTokens } = model;

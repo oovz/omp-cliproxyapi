@@ -1,15 +1,27 @@
 import { type ExtensionContext, getAgentDir } from "@oh-my-pi/pi-coding-agent";
 
-/**
- * The settings of this session, and OMP's definitions to read them with. Neither is part of what OMP promises
- * to extensions, so call and use this inside a `try`: if something moves, only one line of the status is lost.
- */
-export async function ompSettings({ cwd }: ExtensionContext) {
-  const [{ findScopedSettings }, definitions] = await Promise.all([
-    import("@oh-my-pi/pi-coding-agent/config/settings"),
-    import("@oh-my-pi/pi-coding-agent/session/settings"),
-  ]);
-  const settings = findScopedSettings(cwd, getAgentDir());
-  if (!settings) throw new Error("OMP has no settings for this session");
-  return { settings, definitions };
+export interface Preferences {
+  cache?: boolean;
+  websockets?: boolean;
+  externalThinking?: boolean;
+}
+
+/** These imports are host internals. Failure to read a setting leaves it unknown, never enabled by default. */
+export async function ompSettings({ cwd }: ExtensionContext): Promise<Preferences> {
+  const result: Preferences = {};
+  try {
+    const [{ findScopedSettings }, definitions] = await Promise.all([
+      import("@oh-my-pi/pi-coding-agent/config/settings"),
+      import("@oh-my-pi/pi-coding-agent/session/settings"),
+    ]);
+    const settings = findScopedSettings(cwd, getAgentDir());
+    if (!settings) return result;
+    result.websockets = definitions.cfgProvidersOpenaiResponsesWebsockets?.get(settings);
+    result.externalThinking = definitions.cfgExternalThinking?.get(settings);
+    const { resolveCacheRetention } = await import("@oh-my-pi/pi-ai");
+    result.cache = resolveCacheRetention(definitions.configuredCacheRetention(settings)) !== "none";
+  } catch {
+    // The remaining items can still be shown on an untested host.
+  }
+  return result;
 }

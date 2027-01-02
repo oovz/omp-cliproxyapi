@@ -425,7 +425,7 @@ scenario("D9", "not connected", async (s) => {
 });
 
 scenario("D9", "the address does not fit the key", async (s) => {
-  const { bench, omp } = await connected(s);
+  const { bench, omp } = await connected(s, { "providers.openaiResponsesWebsockets": true });
   const settings = JSON.parse((await omp.readAgentFile(CONFIG)) ?? "");
   await omp.writeAgentFile(CONFIG, JSON.stringify({ ...settings, baseUrl: bench.proxy.url("team") }));
   await using rpc = await omp.rpc({ args: select("acme/coder") });
@@ -434,6 +434,8 @@ scenario("D9", "the address does not fit the key", async (s) => {
   expect(text).toContain("Run /login or /cpa key to confirm the connection.");
   expect(text).toContain(`Address: ${bench.proxy.url("team")}`);
   expect(text).toContain("Model list: not available without a connection");
+  expect(text).toContain("Transport: unknown");
+  expect(text).toContain("Native grammar tools: unknown");
   expect(await command(rpc, "/cpa refresh")).toEqual([
     expect.stringContaining("Run /login or /cpa key to confirm the connection."),
   ]);

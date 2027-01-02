@@ -1,6 +1,7 @@
 const name = "Routing by model owner";
 
 export const routingText = {
+  name,
   notChanged: (reason: string) => `${name} was not changed. ${reason}`,
   replaced: "This change of routing was given up, because a newer /cpa routing command replaced it.",
   changedMeanwhile:

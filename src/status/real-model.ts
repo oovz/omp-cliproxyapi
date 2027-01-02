@@ -1,12 +1,10 @@
-import { PROVIDER_ID } from "../identity.ts";
-import { isMerged, realModelId } from "../protocols/merged-models.ts";
+import { isMerged } from "../protocols/merged-models.ts";
 import { statusText } from "../text/status.ts";
 import type { StatusItem } from "./index.ts";
 
-const { label, state } = statusText.realModel;
+const { label, state, uncertain } = statusText.realModel;
 
-/** Only for a pair that OMP shows as one model. Every other model is asked under the name that OMP shows. */
-export const realModelStatus: StatusItem = ({ model }, level) =>
-  model?.provider === PROVIDER_ID && isMerged(model)
-    ? [statusText.line(label, state(realModelId(model, level)))]
-    : [];
+export const realModelStatus: StatusItem = ({ current }) => {
+  if (!current || !isMerged(current.model)) return [];
+  return [statusText.line(label, current.route ? state(current.route.modelId) : uncertain)];
+};

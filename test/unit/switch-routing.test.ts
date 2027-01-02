@@ -6,6 +6,7 @@ import { switchRouting } from "../../src/catalog/routing.ts";
 import { createBinding } from "../../src/profile/binding.ts";
 import { updateConfig } from "../../src/profile/config.ts";
 import { withProfileLock } from "../../src/profile/files.ts";
+import { inspectProfile } from "../../src/status/connection.ts";
 import { modelListStatus } from "../../src/status/model-list.ts";
 import { list, useRegistry } from "./registry.ts";
 import { CONFIG, OTHER_KEY, SNAPSHOT, useEmptyProfile } from "./support.ts";
@@ -149,7 +150,9 @@ test.each(["enhanced", "ownership"] as const)(
     expect(text).toContain("nothing is sent");
     expect(files()).toEqual([config, undefined]);
     // The status explains it as after a refresh.
-    expect((await modelListStatus({ modelRegistry } as never)).join()).toContain("rejected this API key");
+    expect(modelListStatus(await inspectProfile({ modelRegistry })).join()).toContain(
+      "rejected this API key",
+    );
   },
 );
 
@@ -165,7 +168,7 @@ test("a list already on its way when the key was rejected cannot restore inferen
   held.release();
   await pending;
   expect(profile.read(SNAPSHOT)).toBeUndefined();
-  expect((await modelListStatus({ modelRegistry } as never)).join()).toContain("rejected this API key");
+  expect(modelListStatus(await inspectProfile({ modelRegistry })).join()).toContain("rejected this API key");
   expect(await refreshModels({ modelRegistry })).toEqual({ models: 1 });
 });
 
@@ -297,7 +300,7 @@ test.each(["family", "default"] as const)(
     expect(state()).toEqual(before);
     expect(profile.read(SNAPSHOT)).toBe(list);
     // The failure was about the setting that is not in use.
-    expect(await modelListStatus({ modelRegistry } as never)).toHaveLength(1);
+    expect(modelListStatus(await inspectProfile({ modelRegistry }))).toHaveLength(1);
 
     expect(await switchRouting({ modelRegistry }, mode)).toBe(true);
     expect(state()).toEqual(mode === "family" ? ON : OFF);
@@ -376,7 +379,7 @@ test("if the process ends after the setting was saved, the list stays usable and
   expect(profile.read(SNAPSHOT)).toBe(before);
   // Nothing is locked while it waits, so whoever comes next can go on.
   await withProfileLock(async () => {});
-  expect((await modelListStatus({ modelRegistry } as never))[0]).toContain("Run /cpa refresh");
+  expect(modelListStatus(await inspectProfile({ modelRegistry }))[0]).toContain("Run /cpa refresh");
   await refreshModels({ modelRegistry });
   expect(state()).toEqual(ON);
   ended.resolve();

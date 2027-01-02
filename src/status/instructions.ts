@@ -5,7 +5,7 @@ import { optimization } from "./optimization.ts";
 const { label, developer, field, otherProtocol } = statusText.instructions;
 
 /** OMP decides this by the name of the model and the user's `modelOverrides`. */
-export const instructionsStatus = optimization(label, (model) => {
+export const instructionsStatus = optimization(label, ({ model }) => {
   if (model.api !== "openai-responses") return otherProtocol;
   const { uncachedInstructions, supportsDeveloperRole } = (model as Model<"openai-responses">).compat;
   // The condition of OMP's adapter.
