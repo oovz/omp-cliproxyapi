@@ -1,4 +1,4 @@
-import { addressCandidates, parseAddress } from "../connection/address.ts";
+import { parseAddress } from "../connection/address.ts";
 import { beginConnecting } from "../connection/connect.ts";
 import { savedKey } from "../connection/current.ts";
 import { Refusal } from "../refusal.ts";
@@ -22,7 +22,6 @@ export const url: Subcommand = {
     if (address === from.baseUrl) {
       return say(ctx, [connectionText.sameAddress, ...(await connectionStatus(ctx))].join("\n"), "info");
     }
-    const candidates = addressCandidates(address, from.baseUrl);
-    await changeConnection(ctx, { from, candidates, saved: await savedKey(authStorage) });
+    await changeConnection(ctx, { from, address, saved: await savedKey(authStorage) });
   },
 };

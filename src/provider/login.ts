@@ -1,5 +1,5 @@
 import { discoverAuthStorage, type ProviderConfig } from "@oh-my-pi/pi-coding-agent";
-import { addressCandidates } from "../connection/address.ts";
+import { parseAddress } from "../connection/address.ts";
 import { beginConnecting, connect, describeConnected } from "../connection/connect.ts";
 import type { AuthStorage } from "../connection/current.ts";
 import { parseKey } from "../connection/key.ts";
@@ -37,15 +37,14 @@ async function signIn(
 ): Promise<string> {
   const from = beginConnecting(storage);
   const address = await onPrompt({ message: connectionText.addressPrompt(from.baseUrl), allowEmpty: true });
-  const candidates = addressCandidates(address, from.baseUrl);
-  const entered = candidates.at(-1) ?? from.baseUrl;
+  const entered = address.trim() ? parseAddress(address) : from.baseUrl;
 
   const message = hidesInput ? connectionText.keyPrompt(entered) : connectionText.visibleKeyPrompt(entered);
   const key = parseKey(await onPrompt({ message, secret: true }));
 
   onProgress?.(connectionText.checking(entered));
   await connect({
-    ...{ from, candidates, key, storage, signal },
+    ...{ from, address: entered, key, storage, signal },
     // OMP reports success even if the refresh after the sign-in fails, so the result is shown here.
     report(result, { root }) {
       const text = describeConnected(root, result);

@@ -27,8 +27,7 @@ export function readConfig(): Config {
 }
 
 /** Whether the connection and the routing are still as they were read before. */
-export const isUnchanged = (now: Config, before: Config): boolean =>
-  Bun.deepEquals(now.binding, before.binding) && now.routeByModelFamily === before.routeByModelFamily;
+export const isUnchanged = (now: Config, before: Config): boolean => Bun.deepEquals(now, before);
 
 /**
  * Change some settings and keep everything else in the file, unknown fields included.

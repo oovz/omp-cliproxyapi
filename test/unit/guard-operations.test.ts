@@ -175,7 +175,7 @@ const signIn: Operation = {
   paths: refresh.paths,
   run(key = KEY) {
     const { storage } = fakeStorage();
-    return connect({ from: beginConnecting(storage), candidates: [`${service.url}/team`], key, storage });
+    return connect({ from: beginConnecting(storage), address: `${service.url}/team`, key, storage });
   },
 };
 
@@ -576,7 +576,7 @@ test("a failed sign-in never repeats the key, whatever the service answers", asy
     await using cpa = serve(() => new Response(body, { status, statusText: echo }));
     const { storage } = fakeStorage();
     const from = beginConnecting(storage);
-    const error = await failure(connect({ from, candidates: [cpa.url], key: KEY, storage }));
+    const error = await failure(connect({ from, address: cpa.url, key: KEY, storage }));
     expect(error.name).toBe("Refusal");
     // The service did get the key and did send it back.
     expect(cpa.requests).toMatchObject([{ key: `Bearer ${KEY}` }]);

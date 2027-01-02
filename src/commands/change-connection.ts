@@ -9,8 +9,7 @@ import { say } from "./say.ts";
 interface Change {
   /** Result of `beginConnecting`. */
   from: Config;
-  /** Result of `addressCandidates`. */
-  candidates: string[];
+  address: string;
   /** Result of `savedKey`, if the user may keep that key. */
   saved?: string;
 }
@@ -18,11 +17,9 @@ interface Change {
 /** Ask for what is still missing, then change the connection and say how it went. */
 export async function changeConnection(
   ctx: ExtensionCommandContext,
-  { from, candidates, saved }: Change,
+  { from, address, saved }: Change,
 ): Promise<void> {
   const { ui, modelRegistry } = ctx;
-  // Everything that is tried lies below this address, so it is the one to show before a key is sent.
-  const address = candidates.at(-1) ?? from.baseUrl;
 
   let keepsKey = false;
   if (saved !== undefined) {
@@ -41,7 +38,7 @@ export async function changeConnection(
 
   say(ctx, connectionText.checking(address), "info");
   const { connection } = await connect({
-    ...{ from, candidates, key, keepsKey, storage: modelRegistry.authStorage },
+    ...{ from, address, key, keepsKey, storage: modelRegistry.authStorage },
     // Lets the refresh below use the list that confirmed the connection. Its result is shown here.
     report() {},
   });

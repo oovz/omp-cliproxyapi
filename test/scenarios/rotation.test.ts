@@ -291,6 +291,33 @@ scenario("C5", "a provider of the same name that was added to models.yml meanwhi
   expect(bench.proxy.requests).toEqual([]);
 });
 
+for (const during of ["input", "verification"]) {
+  scenario("C5", `a provider conflict during ${during} stops a new key`, async (s) => {
+    const { bench, omp, main, team } = await connected(s);
+    const before = await saved(omp);
+    await using tui = await omp.tui({ args: MODEL });
+    await converse(tui, bench, "main", "primary");
+    await tui.submit("/cpa key");
+    await askedForKey(tui, main);
+    const release = Promise.withResolvers<void>();
+    const held = bench.proxy.inject({ path: ENHANCED_CATALOG, delay: release.promise });
+    if (during === "verification") {
+      await enterKey(tui, main, bench.keys.secondary);
+      while (!held.fired) await Bun.sleep(20);
+    }
+    const cliproxyapi = { baseUrl: team, api: "openai-responses", models: [{ id: "other" }] };
+    await omp.writeAgentFile("models.yml", JSON.stringify({ providers: { cliproxyapi } }));
+    release.resolve();
+    if (during === "input") await enterKey(tui, main, bench.keys.secondary);
+    await tui.waitFor(wrapped("already defines a provider"));
+    expect(destinations(bench)).toEqual(during === "input" ? [] : ["main:secondary"]);
+    expect(held.fired).toBe(during === "input" ? 0 : 1);
+    expect(await saved(omp)).toEqual(before);
+    await rm(join(omp.agentDir, "models.yml"));
+    await converse(tui, bench, "main", "primary");
+  });
+}
+
 scenario("C5", "routing by model owner stays on and decides about the new service", async (s) => {
   const bench = await s.use(startBench());
   const omp = await s.omp();

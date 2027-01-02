@@ -37,7 +37,7 @@ export function useRegistry() {
     const storage = await discoverAuthStorage();
     stack.push(() => storage.close());
     const from = beginConnecting(storage);
-    await connect({ from, candidates: [server.url], key: KEY, storage });
+    await connect({ from, address: server.url, key: KEY, storage });
     const modelRegistry = new ModelRegistry(storage, join(getAgentDir(), "models.yml"));
     stack.push(() => {
       modelRegistry.dispose();
