@@ -106,10 +106,9 @@ The context window, output limit and input types of a model are what CLIProxyAPI
 
 Anthropic Messages is the exception, because every request in this protocol must name an output limit. If CLIProxyAPI announces none, the limit is 16,384 tokens, and thinking counts toward it. If replies are cut off, set a higher `maxTokens` for the model as shown below.
 
-`/cpa status` shows the values that OMP uses for the current model. If CLIProxyAPI announces something else, it shows that too.
+`/cpa status` shows what OMP uses and where that differs from the announced values. If CLIProxyAPI offers a larger context window, switch to it with `/extended-context on`.
 
-> [!IMPORTANT]
-> CLIProxyAPI does not provide prices. A price of zero, or the label `free` in OMP, means that the price is unknown. The model can still cost money.
+CLIProxyAPI supplies no prices. Even a short first message can cost more than expected: in one trial a new conversation started with about 28,000 input tokens, mostly OMP's instructions. Set `cost` below to get estimates in OMP.
 
 ### Correct a model
 
@@ -137,23 +136,56 @@ providers:
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `contextWindow`               | Context window in tokens                                                                                                                                             |
 | `maxTokens`                   | Output limit in tokens                                                                                                                                               |
-| `omitMaxOutputTokens`         | Set it to `false` together with `maxTokens`. Otherwise requests do not name the limit if CLIProxyAPI does not announce one.                                          |
+| `omitMaxOutputTokens`         | For Responses and Chat Completions, if CLIProxyAPI doesn't announce a limit, set `maxTokens` and set this field to `false` to send your limit. |
 | `input`                       | Input types: `text` and `image`                                                                                                                                      |
 | `cost`                        | US dollars per million tokens. OMP uses it to estimate costs.                                                                                                        |
 | `compat.uncachedInstructions` | `true` sends system instructions as developer messages, `false` sends them in the `instructions` field. This applies only to OpenAI Responses, the default protocol. |
 
-With Google Gemini, `maxTokens` is enough to set an output limit. You need `omitMaxOutputTokens: false` as well only for a limit of exactly 16,384 tokens, because OMP uses that number when the limit is unknown.
+For Messages, `maxTokens` alone is enough. For Gemini it is enough except at exactly 16,384 tokens, the placeholder for an unknown limit. To send that number when no limit was announced, add `omitMaxOutputTokens: false`.
 
-A key can contain `*`, for example `team/*`. The entry with the exact ID takes priority.
+A model ID pattern can contain `*`, for example `team/*`. The entry with the exact ID takes priority.
 
 These settings change what OMP does. They do not raise the limits of the upstream service or add image support to a model.
 
 ### What you cannot change
 
-- **Protocol**: do not set `api`. The extension refuses to send messages to that model.
-- **Model ID**: do not set `model` in `compat.extraBody`. With OpenAI Chat Completions, the extension refuses to send messages to that model too.
+- **Protocol**: `api` is unsupported. If it changes the protocol, the extension refuses to send messages to that model. Remove it and restart OMP.
+- **Model ID**: Chat Completions refuses `compat.extraBody.model` and `compat.whenThinking.extraBody.model`. Remove either override before using that model.
 - **Values that OMP fixes by name**: for a few model names, OMP uses its own context window or input types and ignores yours. For example, `gpt-5.4` always has a context window of 1,000,000 tokens in OMP 19.8.14. Check the result with `/cpa status`. To use other values, give the model another alias in CLIProxyAPI.
-- **Address and key**: under `cliproxyapi`, use only `modelOverrides`. Any other field turns the extension off, because OMP could then send your key to another address.
+- **Address and key**: under `cliproxyapi`, use only `modelOverrides`. Any other field disables the provider. Authentication headers cannot replace your login.
+
+## Thinking, caching and tools
+
+OMP offers the thinking levels that both the catalog and protocol support. If none are listed, you can still chat. When you switch models, check OMP's status line: it can adjust the level without a separate notice. A refresh that changes your level does give a notice.
+
+- **Thinking off:** For models with levels, Responses and Chat Completions send `none`, Messages sends `disabled` and Gemini asks for the lowest level. CLIProxyAPI decides what goes upstream. A model that can't turn thinking off may still use its lowest level. OMP forces thinking for some model names.
+- **Paired models:** OMP can show `kimi-k2` and `kimi-k2-thinking` as one model. Normally, off selects the first ID without a thinking parameter; any level selects the second. `/cpa status` shows the actual ID.
+- **Prompt cache:** OMP keeps instructions, tools and earlier messages in order and reuses its cache key when available. With `cacheRetention` set to `none`, it omits the key. The upstream service decides what it can reuse.
+- **Level changes:** When CLIProxyAPI announces support, Responses can send the new level as a `configuration_update` without changing the start of the request. This needs caching and session state but no extra setting. Check **Thinking level updates** in `/cpa status`. Turning thinking off and back on changes the start both times.
+- **Native grammar tools:** Responses uses the native format automatically when CLIProxyAPI announces support and the tool has a grammar. With OMP's defaults this affects only `edit`. Otherwise OMP sends functions. Check **Native grammar tools** in `/cpa status`.
+
+For Codex API key channels, CLIProxyAPI 8.1.38 can announce level updates but convert them to ordinary levels unless the server's model entry sets `support-configuration-update: true`. The level still changes, but the upstream may lose cache reuse and charge more. OMP can't detect this. Enable that server option only if the upstream accepts updates. According to the server source, ChatGPT logins don't need it; that case hasn't been tested.
+
+With Messages, OMP identifies itself as Claude Code: it prepends fixed identity text, prefixes tool names with `_`, uses a `claude-cli` user agent and includes an installation-derived ID in `metadata.user_id`. The default cache lifetime is five minutes. Even with caching off, OMP leaves one cache breakpoint on the identity text.
+
+### If the upstream returns 400 or 422
+
+Check which field the error names. For the affected model in `modelOverrides`, change only the relevant setting and restart OMP:
+
+| Rejected field | Fix |
+| --- | --- |
+| `developer` message | Set `compat.uncachedInstructions: false` to use top-level `instructions`. OMP normally chooses developer messages for recognized GPT-6.2 and newer names. The example above shows how to opt in for an alias. |
+| `configuration_update` | Set `compat.supportsConfigurationUpdate: false` to send the thinking level on each request instead. |
+
+## Retries and charges
+
+The extension doesn't replay a cancelled, refused or interrupted request. OMP can make a correction after an explicit rejection, wait for `Retry-After` or retry according to its session settings. Set `retry.enabled: false` to disable session retries and model fallback. This does **not** disable every extra request:
+
+- Tool results require another request. OMP can also request titles and summaries separately.
+- For a long Gemini reply, OMP can make **up to four attempts** to fetch the next part with a `continuationToken`, even with session retries off. Each attempt can be billed.
+- CLIProxyAPI itself can switch credentials or retry upstream. One client request can incur multiple charges.
+
+If CLIProxyAPI rejects your key, use `/cpa key`. Other 401 or 403 responses can mean an upstream or proxy denied access. If one CLIProxyAPI connects to another over an OpenAI-compatible channel, a rejected **channel key** can look like a rejection of your key. If `/cpa refresh` still works, your key was accepted. Ask the administrator to check the upstream key.
 
 ## Fallback models
 

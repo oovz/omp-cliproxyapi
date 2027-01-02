@@ -106,10 +106,9 @@
 
 Anthropic Messages 是例外，因为该协议要求每个请求都写明输出上限。如果 CLIProxyAPI 没有公布，上限按 16,384 token 处理，思考内容也计算在内。如果回复被截断，请按下文为该模型设置更大的 `maxTokens`。
 
-`/cpa status` 显示 OMP 对当前模型实际采用的值。如果与 CLIProxyAPI 公布的不同，也会一并列出公布的值。
+`/cpa status` 显示 OMP 实际采用的值和它们与公布值的差异。如果 CLIProxyAPI 提供了更大的上下文窗口，可用 `/extended-context on` 切换。
 
-> [!IMPORTANT]
-> CLIProxyAPI 不提供价格。价格为零，或 OMP 中显示 `free`，都表示价格未知，使用模型仍可能产生费用。
+CLIProxyAPI 不提供价格。即使首条消息很短，费用也可能高于预期：一次试用中新会话的首条消息约有 28,000 个输入 token，主要来自 OMP 的指令。按照下面的示例设置 `cost` 后，OMP 可以估算费用。
 
 ### 修正模型信息
 
@@ -137,12 +136,12 @@ providers:
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | `contextWindow`               | 上下文窗口，单位为 token                                                                                                   |
 | `maxTokens`                   | 输出上限，单位为 token                                                                                                     |
-| `omitMaxOutputTokens`         | 设置 `maxTokens` 时一并设为 `false`。否则，如果 CLIProxyAPI 没有公布输出上限，请求中不会写入你设置的值。                   |
+| `omitMaxOutputTokens`         | 使用 Responses 或 Chat Completions 且 CLIProxyAPI 未公布上限时，设置 `maxTokens` 的同时将此项设为 `false`。 |
 | `input`                       | 输入类型：`text` 和 `image`                                                                                                |
 | `cost`                        | 每百万 token 的价格，单位为美元。OMP 用它估算费用。                                                                        |
 | `compat.uncachedInstructions` | `true` 表示以 developer 消息发送系统指令，`false` 表示放在 `instructions` 字段中发送。只对默认协议 OpenAI Responses 有效。 |
 
-使用 Google Gemini 时，只写 `maxTokens` 即可设置输出上限。只有上限恰好为 16,384 token 时，才需要同时设置 `omitMaxOutputTokens: false`，因为 OMP 用这个数字表示上限未知。
+使用 Messages 时只写 `maxTokens` 即可。Gemini 也一样，只有恰好为 16,384 token 时例外，因为这个值也用来表示上限未知。服务没有公布上限而你希望发送这个值时，再加上 `omitMaxOutputTokens: false`。
 
 模型 ID 可以使用通配符 `*`，例如 `team/*`。完整 ID 对应的设置优先。
 
@@ -150,10 +149,43 @@ providers:
 
 ### 不能修改的内容
 
-- **协议**：不要设置 `api`，否则扩展会拒绝向该模型发送消息。
-- **模型 ID**：不要在 `compat.extraBody` 中设置 `model`。使用 OpenAI Chat Completions 时，扩展同样会拒绝向该模型发送消息。
+- **协议**：不支持设置 `api`。如果它改变了协议，扩展会拒绝向该模型发送消息。请删除该字段并重启 OMP。
+- **模型 ID**：Chat Completions 会拒绝 `compat.extraBody.model` 和 `compat.whenThinking.extraBody.model`。使用该模型前请删除这些覆盖项。
 - **OMP 按名称固定的值**：对少数模型名称，OMP 使用自己的上下文窗口或输入类型，并忽略你的设置。例如在 OMP 19.8.14 中，`gpt-5.4` 的上下文窗口始终是 1,000,000 token。请用 `/cpa status` 查看结果。如需使用其他值，请在 CLIProxyAPI 中为该模型换一个别名。
-- **地址和 Key**：`cliproxyapi` 下只能使用 `modelOverrides`。写入其他任何字段都会停用扩展，因为 OMP 可能会把你的 Key 发往其他地址。
+- **地址和 Key**：`cliproxyapi` 下只能使用 `modelOverrides`。写入其他任何字段都会停用该提供方。不能用认证头替换登录的 Key。
+
+## 推理、缓存与工具
+
+OMP 提供目录和协议都支持的推理档位。即使没有可选档位，仍可正常对话。手动换模型时，请留意 OMP 的状态栏，档位可能随之调整，不另行提示。如果刷新目录导致档位变化，则会收到提示。
+
+- **关闭推理**：对于有档位的模型，Responses 和 Chat Completions 发送 `none`，Messages 发送 `disabled`，Gemini 请求最低档。CLIProxyAPI 决定实际传给上游的值。无法关闭推理的模型仍可能使用最低档。对少数模型名称，OMP 会强制开启推理。
+- **合并的模型**：OMP 可能把 `kimi-k2` 和 `kimi-k2-thinking` 显示为一个模型。通常关闭推理时用前一个 ID，不带推理参数；选用任一档位时用后一个 ID。`/cpa status` 显示实际使用的 ID。
+- **提示缓存**：OMP 保持指令、工具和历史消息的顺序，在有缓存键时复用它。将 `cacheRetention` 设为 `none` 后，不再发送缓存键。能否复用由上游服务决定。
+- **会话内切档**：启用缓存且有会话状态时，如果模型声明支持，Responses 可以用 `configuration_update` 传递新档位，不改动请求开头。无需另做设置。可在 `/cpa status` 查看 **Thinking level updates**。关闭推理后再打开，两次都会改变请求开头。
+- **原生语法工具**：当 CLIProxyAPI 声明支持且工具有语法定义时，Responses 自动使用原生格式。按 OMP 的默认设置，只有 `edit` 受影响。否则 OMP 将工具作为函数发送。可在 `/cpa status` 查看 **Native grammar tools**。
+
+使用 Codex API Key 渠道时，CLIProxyAPI 8.1.38 即使声明支持切档更新，也可能将其转为普通档位，除非在服务端的模型条目中设置 `support-configuration-update: true`。实际档位仍会改变，但上游可能无法复用缓存，导致费用增加。OMP 无法察觉这种转换。只有上游接受更新时才应开启该选项。根据服务端源码，使用 ChatGPT 登录的渠道无需此设置，这种情况尚未实测。
+
+使用 Messages 时，OMP 以 Claude Code 的身份发送请求：在指令前加上固定身份说明，在工具名前加 `_`，使用 `claude-cli` 用户代理，并在 `metadata.user_id` 中写入由本机安装信息派生的 ID。默认缓存有效期为五分钟。即使关闭缓存，OMP 仍在身份说明上保留一个缓存断点。
+
+### 上游返回 400 或 422 时
+
+先看错误中提到哪个字段。在 `modelOverrides` 中找到受影响的模型，只修改相关设置，然后重启 OMP：
+
+| 被拒绝的字段 | 处理方式 |
+| --- | --- |
+| `developer` 消息 | 设置 `compat.uncachedInstructions: false`，改用顶层 `instructions`。对于能识别为 GPT-6.2 及更新版本的名称，OMP 通常使用开发者消息。上面的示例说明如何为别名开启。 |
+| `configuration_update` | 设置 `compat.supportsConfigurationUpdate: false`，改为每次请求直接指定推理档位。 |
+
+## 重试与计费
+
+扩展不会重发已取消、被拒绝或中断的请求。OMP 在收到明确拒绝后可能修正请求，也可能按 `Retry-After` 等待或按会话设置重试。设置 `retry.enabled: false` 可以关闭会话重试和备用模型切换，但**不能**阻止所有额外请求：
+
+- 回传工具结果需要再次请求。OMP 也可能单独请求标题和摘要。
+- Gemini 分段返回长回复时，即使关闭会话重试，OMP 仍可能带上 `continuationToken` 获取下一段，**最多尝试四次**。每次都可能计费。
+- CLIProxyAPI 自身可能更换凭据或重试上游请求。一次客户端请求可能产生多次费用。
+
+如果 CLIProxyAPI 拒绝你的 Key，请执行 `/cpa key`。其他 401 或 403 可能表示上游或代理拒绝访问。如果一个 CLIProxyAPI 通过 OpenAI 兼容渠道连接另一个 CLIProxyAPI，**渠道 Key** 被拒绝时，提示可能误指向你的 Key。如果 `/cpa refresh` 仍能成功，说明服务接受了你的 Key。请管理员检查上游 Key。
 
 ## 备用模型
 
