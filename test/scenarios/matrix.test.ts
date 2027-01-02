@@ -183,6 +183,13 @@ for (const { id } of [RESPONSES, MESSAGES, GEMINI, CHAT]) {
       const own = framesOf(work.frames, name);
       expect(toolsRun(own)).toEqual(["bash"]);
       expect(own.some((frame) => isUpdate(frame, "text_delta"))).toBe(true);
+      const final = own.findLast(
+        ({ type, message }) => type === "message_end" && Object(message).role === "assistant",
+      );
+      expect(final?.message).toMatchObject({
+        stopReason: "stop",
+        content: [{ type: "text", text: "Found" }],
+      });
 
       // Three requests for the first two messages of the main session, then the subagent between two more.
       // The same on both sides of CLIProxyAPI, and nothing else at any port.

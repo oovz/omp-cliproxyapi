@@ -6,7 +6,8 @@ import { selfSigned } from "./certificate.ts";
 import { deltaText, json, readStream, send } from "./client.ts";
 import { listen } from "./http.ts";
 import { type Bench, DEFAULT_CHANNELS, startBench } from "./index.ts";
-import { ENHANCED_CATALOG, type MessageCut, OWNERSHIP_CATALOG } from "./proxy.ts";
+import { ENHANCED_CATALOG, type MessageCut, OWNERSHIP_CATALOG, startProxy } from "./proxy.ts";
+import { Recorder } from "./record.ts";
 import { REASONING_STATE } from "./upstream.ts";
 
 const CODEX = "acme/coder";
@@ -618,6 +619,64 @@ describe("observing proxy", () => {
     expect(post.fired).toBe(0);
     expect((await ask(CODEX)).status).toBe(503);
     expect(() => bench.proxy.inject({ upgrade: true, rewrite: (body) => body })).toThrow();
+  });
+
+  const proxyFor = (port: number) =>
+    startProxy(`http://127.0.0.1:${port}`, [{ name: "team", mount: "/team/v1" }], new Recorder(bench.labels));
+  const completed =
+    'event: response.completed\ndata: {"type":"response.completed","response":{"status":"completed"}}';
+  const delta = 'data: {"type":"response.output_text.delta","delta":"response.completed"}\n\n';
+  test.each([
+    ["/v1/responses", `${completed}\n\n`, "complete"],
+    ["/v1/responses", `${completed}\n`, "closed"],
+    ["/v1/responses", delta, "closed"],
+    ["/v1/messages?beta=true", 'event: message_stop\r\ndata: {"type":"message_stop"}\r\n\r\n', "complete"],
+    ["/v1/chat/completions", "data: [DONE]\n\n", "complete"],
+  ] as const)("client leaves %s after reading %j, before HTTP EOF", async (path, frame, outcome) => {
+    // Split the event across writes. Never send HTTP EOF: only the client can end this exchange.
+    const split = Math.floor(frame.length / 2);
+    const more = Promise.withResolvers<void>();
+    const closed = Promise.withResolvers<void>();
+    const server = createServer(async (request, response) => {
+      request.resume();
+      response.once("close", closed.resolve);
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.flushHeaders();
+      response.write(frame.slice(0, split));
+      await more.promise;
+      response.write(frame.slice(split));
+    });
+    await using target = await listen(server);
+    await using proxy = await proxyFor(target.port);
+    const reply = await send(proxy.url("team"), path, bench.keys.primary, { stream: true });
+    let text = "";
+    const decoder = new TextDecoder();
+    for await (const chunk of reply.body ?? []) {
+      text += decoder.decode(chunk, { stream: true });
+      if (text.length === split) more.resolve();
+      if (text.length >= frame.length) break;
+    }
+    expect(text).toBe(frame);
+    await closed.promise;
+    expect(only(proxy.requests).client).toEqual({ status: 200, outcome });
+  });
+
+  test("an upstream cut before the terminal event is not a client cancellation", async () => {
+    const cut = Promise.withResolvers<void>();
+    const server = createServer(async (request, response) => {
+      request.resume();
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.flushHeaders();
+      response.write(delta);
+      await cut.promise;
+      response.socket?.destroy();
+    });
+    await using target = await listen(server);
+    await using proxy = await proxyFor(target.port);
+    const reply = await send(proxy.url("team"), "/v1/responses", bench.keys.primary, { stream: true });
+    cut.resolve();
+    await expect(reply.text()).rejects.toThrow();
+    expect(only(proxy.requests).client).toEqual({ status: 200, outcome: "cut" });
   });
 
   test("the client side breaks before or after the response headers", async () => {

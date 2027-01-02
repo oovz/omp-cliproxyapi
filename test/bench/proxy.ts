@@ -152,11 +152,64 @@ class Rule implements ActiveInjection {
   }
 }
 
-/** Name of a Responses event. */
+/** The type in a JSON event, not its SSE header. */
 const eventType = (event: unknown): string | null => {
   const { type } = (event ?? {}) as { type?: unknown };
   return typeof type === "string" ? type : null;
 };
+
+/** OMP can stop reading at these events instead of waiting for HTTP EOF. Gemini drains to EOF. */
+function terminalEvent(path: string) {
+  switch (path.split("?", 1)[0]) {
+    case "/v1/responses":
+      return "response.completed";
+    case "/v1/messages":
+      return "message_stop";
+    case "/v1/chat/completions":
+      return "[DONE]";
+  }
+}
+
+function isTerminal(frame: string, terminal: string): boolean {
+  if (!frame.includes(terminal)) return false;
+  const data = frame
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => line.slice(5).trimStart())
+    .join("\n");
+  if (terminal === "[DONE]") return data === terminal;
+  try {
+    return eventType(JSON.parse(data)) === terminal;
+  } catch {
+    // A malformed event is still passed through, but it cannot prove completion.
+    return false;
+  }
+}
+
+function forwardEvents(
+  reply: IncomingMessage,
+  response: ServerResponse,
+  terminal: string,
+  client: ProxyRecord["client"],
+) {
+  const decoder = new TextDecoder();
+  let partial = "";
+  const written = (error?: Error | null) => {
+    if (!error && client.outcome === "pending") client.outcome = "complete";
+  };
+  reply.on("data", (chunk: Buffer) => {
+    // An event can span writes or share one with earlier events. Count it only after the write
+    // containing its final blank line succeeds, not just because CLIProxyAPI sent it to the proxy.
+    const frames = (partial + decoder.decode(chunk, { stream: true })).split(/\r?\n\r?\n/);
+    partial = frames.pop() ?? "";
+    const last = frames.some((frame) => isTerminal(frame, terminal));
+    if (!response.write(chunk, last ? written : undefined)) {
+      reply.pause();
+      response.once("drain", () => reply.resume());
+    }
+  });
+  reply.once("end", () => response.end());
+}
 
 /** Path below the mount prefix, or null when the request is outside it. */
 function belowMount({ mount, nested }: ProxyPort, path: string): string | null {
@@ -201,8 +254,9 @@ export async function startProxy(
   async function handle(port: ProxyPort, request: IncomingMessage, response: ServerResponse) {
     const record = open(port, request, false);
     const { client } = record;
+    let needsTerminal = false;
     response.once("finish", () => {
-      if (client.outcome === "pending") client.outcome = "complete";
+      if (client.outcome === "pending") client.outcome = needsTerminal ? "cut" : "complete";
     });
     response.once("close", () => {
       if (client.outcome === "pending") client.outcome = "closed";
@@ -242,8 +296,9 @@ export async function startProxy(
     const sent = { path: belowMount(port, record.path) ?? "", status: null as number | null };
     record.cpa = sent;
     const headers: IncomingHttpHeaders = { ...request.headers, host: cpa.host };
-    // An edited body has to be readable, so CLIProxyAPI must not compress it.
-    if (rewrite) delete headers["accept-encoding"];
+    const terminal = record.body?.stream ? terminalEvent(path) : undefined;
+    // Editing JSON or observing the end of an event stream needs an uncompressed reply.
+    if (rewrite || terminal) delete headers["accept-encoding"];
     const forwarded = openRequest({
       host: cpa.hostname,
       port: cpa.port,
@@ -291,9 +346,18 @@ export async function startProxy(
       return;
     }
     // CLIProxyAPI breaking off must look the same to the client, not like a finished response.
-    reply.once("error", () => response.destroy());
-    reply.once("aborted", () => response.destroy());
-    reply.pipe(response);
+    const broken = () => {
+      if (client.outcome === "pending") client.outcome = "cut";
+      response.destroy();
+    };
+    reply.once("error", broken);
+    reply.once("aborted", broken);
+    if (terminal && status === 200 && reply.headers["content-type"]?.startsWith("text/event-stream")) {
+      needsTerminal = true;
+      forwardEvents(reply, response, terminal, client);
+    } else {
+      reply.pipe(response);
+    }
   }
 
   /** The bytes of a WebSocket pass through unchanged, except that no compression is offered. */
